@@ -10,8 +10,8 @@
 
 CrossReview is a Linux plugin for Codex. Keep procedures, project decisions and preferences in a Git-backed Markdown vault, then recall them from a fresh session. The files are ordinary Markdown that you can edit in Obsidian or your favorite editor.
 
-> **Developer preview · 0.1.1**
-> Try this with a disposable project and synthetic notes. Local diagnostics and the optional vault work without Antigravity. Live independent reviews and read-only delegation are **blocked** until the account, billing, model and isolation checks can be verified. See [Provider status](#provider-status).
+> **Developer preview · 0.1.2**
+> CrossReview runs in personal mode for one developer on a trusted machine. It has no mode switch. Try a disposable project and synthetic notes. Local diagnostics and the optional vault work without Antigravity. Live independent reviews and read-only delegation are **blocked** until the account, billing, model and isolation checks can be verified. See [Provider status](#provider-status).
 
 ## Install in Codex
 
@@ -63,10 +63,28 @@ Notes use a limited OKF 0.3 Markdown profile. Complex YAML can leave a note uncl
 
 ## Provider status
 
-The plugin exposes four tools. `manage` handles local diagnostics and consent. `vault` handles knowledge. `review` and `delegate` are implemented and tested with synthetic fixtures, but production discovery currently cannot verify a stable Antigravity account identity, effective paid-credit protection, the selected runtime and model, or a sufficiently isolated sign-in. Installing the CLI alone will not enable assignments.
+Live Antigravity reviews and delegation are blocked in this preview. Installing the CLI, signing in again or refreshing quota cannot enable assignments. You can still run local diagnostics, use the optional vault and request an independent local review.
 
-- `$crossreview status` and `$crossreview doctor` make no Google request. They may reuse a recent quota observation.
-- Explicitly requesting **with quota** asks for separate consent. Approval runs the official `agy usage --json` command with the existing sign-in. It can contact Google and update local logs or cache. It sends no project prompt. Quota does not establish assignment readiness.
+| Request | What happens |
+| --- | --- |
+| `$crossreview status` | Shows the repository, worktrees, grant, requested model and readiness. It checks for `agy` without starting it. |
+| `$crossreview doctor` | Also checks local isolation. When possible, it starts an anonymous, sandboxed CLI offline for a bounded version check with no project prompt. |
+| `$crossreview status with quota` or `$crossreview doctor with quota` | Asks for separate consent each time. Approval runs `agy usage --json` with the existing sign-in. This can contact Google and update local logs or cache. It sends no project prompt. |
+
+Ordinary status and doctor make no Google request. They may show a cached quota reading from the same workspace for up to five minutes. Read `readiness.summary` alongside `reasons`. A working sandbox or a verified version establishes only that local check.
+
+| Code | Meaning |
+| --- | --- |
+| `provider_unavailable` | CrossReview could not find the CLI. Local features still work. |
+| `account_identity_unsupported`, `effective_credits_unsupported` | This preview lacks supported checks for stable account identity and effective protection from paid credit overages. |
+| `model_unverified`, `provider_sign_in_isolation_unverified` | The requested `model` has no verified `session_model`. CrossReview also cannot confirm that the provider sign-in is isolated. |
+| `version_unverified` | This call did not establish the CLI version. Status always skips the check. Doctor removes this reason only on success. |
+
+Doctor reports `version_check.state` as `verified`, `unavailable` for a missing CLI or sandbox, `unsupported` for an unrecognized installation, or `failed` when the check fails. For example, a timeout leaves the version unknown. Even a verified version leaves live assignments blocked.
+
+### Request a second opinion
+
+Ask “Review my working changes independently.” If `review` returns `fallback` with `route=native`, Codex may arrange **one independent local review** of those changes. The route itself completes no review. A repeat marked `pending` authorizes no extra review. Ask “Review these changes only through Antigravity” for an external-only review or “Delegate a read-only investigation to Antigravity” for `delegate`. Both are unavailable in this preview and have no local fallback.
 
 ## Privacy and removal
 

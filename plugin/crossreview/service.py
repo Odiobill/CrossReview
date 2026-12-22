@@ -11,7 +11,9 @@ from time import monotonic
 from .acp import doctor_version, run_turn
 from .contracts import Assignment, Blocked, Host, Json, Outcome, REVIEW_KINDS
 from .isolation import confinement_status, sandbox
-from .provider import Destination, MODEL, PROVIDER, ProviderStatus, inspect_provider, require_ready
+from .provider import (CLI_UNAVAILABLE, MODEL, PREVIEW_LIMIT, PROVIDER,
+                       Destination, ProviderNotReady, ProviderStatus,
+                       blockers, inspect_provider, readiness, require_ready)
 from .quota import read_quota
 from .receipts import Ledger
 from .repository import registered, resolve
@@ -23,9 +25,24 @@ from .verdicts import assess
 Ask = Callable[[Challenge], str]
 
 
-def _result(state, reason, receipt=None, metadata=None):
+def _result(state, reason: str | tuple[str, ...], receipt=None, metadata=None, *, unsent=False):
+    limitations = (reason,) if isinstance(reason, str) else reason
+    guidance = []
+    if unsent:
+        if 'provider_unavailable' in limitations:
+            guidance.append(CLI_UNAVAILABLE)
+        elif 'account_identity_unsupported' in limitations:
+            guidance.append(PREVIEW_LIMIT)
+        guidance.append('No request went to Antigravity for this attempt.')
+    if state == 'fallback':
+        guidance.append('The native route allows one independent local review of this scope. '
+                        'This response contains no review.')
+    elif unsent:
+        guidance.append('No new review is authorized.' if state == 'pending' else
+                        'This request has no local fallback.')
+    details = dict(mode='personal', summary=' '.join(guidance)) if guidance else None
     return Outcome(state, 'native' if state == 'fallback' else 'none',
-                   None, (), (reason,), receipt, metadata=metadata)
+                   None, (), limitations, receipt, details=details, metadata=metadata)
 
 
 def _native(job):
@@ -166,9 +183,9 @@ class Service:
         result = dict(repository=str(repo.common), worktree=str(repo.root), worktree_id=repo.worktree_id,
                       registered={key: str(path) for key, path in registered(host.primary).items()},
                       account=status.account_key, destination=PROVIDER, model=MODEL, grant=decision,
-                      reasons=status.reasons, recent=[dict(id=r.id, state=r.state, route=r.route)
-                                                      for index, r in enumerate(recent)
-                                                      if index < 10 or r.route is None])
+                      reasons=blockers(status), recent=[dict(id=r.id, state=r.state, route=r.route)
+                                                       for index, r in enumerate(recent)
+                                                       if index < 10 or r.route is None])
         if action == 'doctor':
             root = Path(__file__).resolve().parent.parent
             result.update(git=shutil.which('git'), cli=shutil.which('agy'), version=status.version,
@@ -181,10 +198,12 @@ class Service:
                 version, check = doctor_version(result['cli'], result['isolation'])
                 result.update(version=version, version_check=check)
                 if version:
-                    result['reasons'] = tuple(r for r in status.reasons if r != 'version_unverified')
+                    result['reasons'] = tuple(r for r in result['reasons'] if r != 'version_unverified')
             else:
                 result['version_check'] = dict(state='verified' if status.version else 'unavailable')
         if action in ('status', 'doctor'):
+            result.update(mode='personal', session_model=status.model,
+                          readiness=readiness(result['reasons'], result.get('version_check')))
             result['quota'] = self._quota(host, repo, refresh_quota, ask_quota, cancel or Event())
         return result
 
@@ -203,11 +222,10 @@ class Service:
             status = self.inspect()
             try:
                 dest = require_ready(status)
-            except Blocked:
+            except ProviderNotReady as error:
                 dest = Destination(PROVIDER, status.account_key or '', MODEL)
                 grant = self.store.status(repo.key, dest)
-                reason = status.reasons[0] if status.reasons else 'provider_not_ready'
-                return self._unsent(host, snapshot, grant, cancel, reason)
+                return self._unsent(host, snapshot, grant, cancel, error.reasons)
             key = ((job.run, job.gate, job.round) if job.origin == 'workflow'
                    else host.request_id or (job.kind, job.worktree_id, job.target_mode))
             assignment = sha256(repr(key).encode()).hexdigest()
@@ -243,10 +261,10 @@ class Service:
         if cancel.is_set():
             return _result('pending', 'cancelled')
         if not _native(job):
-            return _result('unavailable', reason)
+            return _result('unavailable', reason, unsent=True)
         claim = self.ledger.claim(grant, host, job, None, fingerprint=snapshot.fingerprint)
         won = claim.owner or self.ledger.take_native(claim)
-        return _result('fallback' if won else 'pending', reason, claim.id)
+        return _result('fallback' if won else 'pending', reason, claim.id, unsent=True)
 
     def _dispatch(self, host, snapshot, package, grant, claim, cancel):
         job = snapshot.job

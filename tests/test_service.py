@@ -199,6 +199,9 @@ class ServiceTests(unittest.TestCase):
         self.provider.status = replace(self.provider.status, account_key=None)
         self.job = replace(self.job, external_only=True)
         self.assertEqual(self.execute().state, 'unavailable')
+        status = self.service.manage(self.host, 'status', self.ask)
+        self.assertEqual(status['readiness']['state'], 'blocked')
+        self.assertEqual(status['reasons'], ('provider_not_ready',))
         self.disable()
         self.assertEqual(self.service.manage(self.host, 'status', self.ask)['grant'], 'disabled')
         self.assertFalse(self.ask.forms)
@@ -257,7 +260,19 @@ class ServiceTests(unittest.TestCase):
         result = self.execute()
         self.assertEqual(result.state, 'unavailable')
         self.assertNotIn('secret', repr(result))
+        self.assertTrue(result.metadata['possibly_disclosed'])
+        self.assertIsNone(result.details)
         self.assertEqual(self.execute().state, 'pending')
+        self.assertEqual(self.provider.prompt_count, 1)
+
+    def test_post_launch_fallback_never_claims_unsent(self):
+        self.provider.text = 'invalid'
+        result = self.execute()
+        self.assertEqual(result.route, 'native')
+        self.assertTrue(result.metadata['possibly_disclosed'])
+        summary = (result.details or {}).get('summary', '').lower()
+        self.assertIn('one independent local review', summary)
+        self.assertNotIn('no request', summary)
         self.assertEqual(self.provider.prompt_count, 1)
 
     def test_disclosure_blocked_falls_back_once(self):

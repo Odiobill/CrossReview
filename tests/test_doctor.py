@@ -45,21 +45,49 @@ class DoctorTests(unittest.TestCase):
         self.assertIsNone(result['version'])
         self.assertEqual(result.get('version_check', {}).get('state'), state)
         self.assertNotIn('SECRET', repr(result))
+        summary = result.get('readiness', {}).get('summary', '').lower()
+        if state == 'failed':
+            self.assertIn('version check failed', summary)
+        elif state == 'unsupported':
+            self.assertIn('unsupported installation', summary)
+        elif result['cli']:
+            self.assertIn('sandbox', summary)
+        else:
+            self.assertEqual(result['reasons'], ('provider_unavailable',))
+            self.assertIn('agy', summary)
+            self.assertIn('unavailable', summary)
         if result['cli']:
             self.assertIn('version_unverified', result['reasons'])
+
+    def assert_preview(self, result):
+        self.assertEqual(result.get('mode'), 'personal')
+        self.assertEqual(result['model'], 'gemini-4-neon-high')
+        self.assertIsNone(result['session_model'])
+        self.assertEqual(result['readiness']['state'], 'blocked')
+        summary = result['readiness']['summary'].lower()
+        for word in ('preview', 'live', 'delegation', 'local', 'quota', 'signing in',
+                     'unsupported', 'identity', 'credit', 'requested model', 'isolation'):
+            self.assertIn(word, summary)
+        self.assertLess(len(summary), 500)
 
     def test_only_doctor_initializes_and_never_grants(self):
         before = inspect_provider()
         status = self.service.manage(self.host, 'status', self.fail)
         self.assertEqual(status['reasons'], before.reasons)
+        self.assertEqual(status['reasons'], ('account_identity_unsupported', 'effective_credits_unsupported',
+                                             'model_unverified', 'version_unverified',
+                                             'provider_sign_in_isolation_unverified'))
+        self.assert_preview(status)
         self.service.manage(self.host, 'disable', self.fail)
         injected = Service(self.service.store, Provider()).manage(self.host, 'doctor', self.fail)
         self.assertEqual(injected['version'], '1.0.0')
         self.assertEqual(injected['reasons'], ())
+        self.assertEqual(injected.get('readiness', {}).get('state'), 'ready')
         self.launch.assert_not_called()
         result = self.doctor()
         self.assertEqual(result['version'], '1.5.30')
         self.assertEqual(result['version_check']['state'], 'verified')
+        self.assert_preview(result)
         self.assertEqual(result['reasons'], tuple(r for r in before.reasons if r != 'version_unverified'))
         self.assertEqual(result['quota'], dict(state='not_checked'))
         package, binary, args, *_ = self.launch.call_args.args

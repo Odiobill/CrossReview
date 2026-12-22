@@ -14,6 +14,8 @@ PROVIDER = 'antigravity'
 MODEL = 'gemini-4-neon-high'
 
 
+PREVIEW_LIMIT = 'Live Antigravity reviews and delegation are blocked in this preview.'
+CLI_UNAVAILABLE = 'The agy CLI is unavailable.'
 _SYSTEM_CLI = Path('/usr/bin/agy')
 _NATIVE_CLI = Path('/usr/lib/antigravity-cli/agy')
 _WRAPPER = b'#!/bin/sh\nexport AGY_CLI_DISABLE_AUTO_UPDATE=1\nexec /usr/lib/antigravity-cli/agy "$@"\n'
@@ -83,7 +85,8 @@ def inspect_provider(probe: Callable[[str], Json] | None = None) -> ProviderStat
     if probe is None:
         return ProviderStatus(PROVIDER, None, None, None, None,
                               ('account_identity_unsupported', 'effective_credits_unsupported',
-                               'model_unverified', 'version_unverified'))
+                               'model_unverified', 'version_unverified',
+                               'provider_sign_in_isolation_unverified'))
     response = probe(executable)
     reasons = []
     account = response.get('account_key')
@@ -107,8 +110,43 @@ def inspect_provider(probe: Callable[[str], Json] | None = None) -> ProviderStat
     return ProviderStatus(PROVIDER, account, model, version, protected, tuple(reasons))
 
 
+class ProviderNotReady(Blocked):
+    def __init__(self, reasons: tuple[str, ...]):
+        super().__init__('provider_not_ready')
+        self.reasons = reasons
+
+
+def blockers(status: ProviderStatus) -> tuple[str, ...]:
+    if status.reasons:
+        return status.reasons
+    if (status.provider != PROVIDER or not status.account_key or status.model != MODEL
+            or status.credits_protected is not True or not status.version):
+        return ('provider_not_ready',)
+    return ()
+
+
 def require_ready(status: ProviderStatus) -> Destination:
-    if (status.reasons or status.provider != PROVIDER or not status.account_key
-            or status.model != MODEL or status.credits_protected is not True or not status.version):
-        raise Blocked('provider_not_ready')
+    if reasons := blockers(status):
+        raise ProviderNotReady(reasons)
     return Destination(status.provider, status.account_key, status.model)
+
+
+def readiness(reasons: tuple[str, ...], version_check: Json | None = None) -> Json:
+    if not reasons:
+        return dict(state='ready', summary='Provider checks passed. Assignments still require consent.')
+    parts = [PREVIEW_LIMIT]
+    if 'provider_unavailable' in reasons:
+        parts.append(CLI_UNAVAILABLE)
+    elif 'account_identity_unsupported' in reasons:
+        parts.append('Account identity and paid credit protection checks are unsupported. '
+                     'The requested model and sign-in isolation remain unverified.')
+        state = (version_check or {}).get('state')
+        parts.append({
+            'verified': 'Doctor verified only the CLI version.',
+            'failed': 'The CLI version check failed.',
+            'unsupported': 'Doctor skipped the version check for an unsupported installation.',
+            'unavailable': 'The local sandbox is unavailable for the version check.',
+        }.get(state, 'The CLI version was not checked.'))
+    parts.append('Local diagnostics and the optional vault still work. '
+                 'Signing in again or refreshing quota cannot enable assignments.')
+    return dict(state='blocked', summary=' '.join(parts))

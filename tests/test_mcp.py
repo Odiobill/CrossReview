@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from crossreview.mcp import serve
+from crossreview.provider import inspect_provider
 from crossreview.service import Service
 from crossreview.state import Store
 from tests.fakes import Provider
@@ -435,6 +436,68 @@ class ProtocolTests(unittest.TestCase):
         self.call(2)
         self.answer()
         self.assertEqual(self.result(2)['state'], 'complete')
+
+    def test_blocked_enable_explains_without_enrollment(self):
+        self.init()
+        with patch('crossreview.provider.shutil.which', return_value=None):
+            self.provider.status = inspect_provider()
+        self.call(1, 'manage', action='enable')
+        result = self.read()['result']
+        self.assertTrue(result['isError'])
+        data = result['structuredContent']
+        self.assertEqual(data['reason'], 'provider_not_ready')
+        self.assertEqual(data.get('reasons'), ['provider_unavailable'])
+        self.assertIn('agy', data['readiness']['summary'])
+        self.call(2, 'manage', action='status')
+        status = self.result(2)
+        self.assertNotEqual(status['grant'], 'enabled')
+        self.assertEqual(status['mode'], 'personal')
+        self.assertEqual(status['readiness']['state'], 'blocked')
+        self.call(3)
+        assignment = self.result(3)
+        self.assertEqual(assignment['limitations'], ['provider_unavailable'])
+        self.assertIn('agy', assignment['details']['summary'])
+        self.assertEqual(self.forms, [])
+
+    def test_blocked_assignments_keep_all_reasons_and_route_only_once(self):
+        self.init()
+        with patch('crossreview.provider.shutil.which', return_value='/synthetic/agy'):
+            self.provider.status = inspect_provider()
+        self.job['purpose'] = 'PRIVATE'
+        receipt = None
+        for number, (tool, extra, state, route) in enumerate((
+                ('review', {}, 'fallback', 'native'),
+                ('review', {}, 'pending', 'none'),
+                ('review', dict(external_only=True), 'unavailable', 'none'),
+                ('delegate', dict(kind='delegate'), 'unavailable', 'none')), 1):
+            with self.subTest(number=number):
+                self.call(number, tool, **dict(self.job, **extra))
+                data = self.result(number)
+                self.assertEqual((data['state'], data['route']), (state, route))
+                self.assertIsNone(data['decision'])
+                if number == 1:
+                    receipt = data['receipt_id']
+                    self.assertTrue(receipt)
+                else:
+                    self.assertEqual(data['receipt_id'], receipt if number == 2 else None)
+                self.assertEqual(data['limitations'], ['account_identity_unsupported',
+                                 'effective_credits_unsupported', 'model_unverified',
+                                 'version_unverified', 'provider_sign_in_isolation_unverified'])
+                self.assertEqual(data['details']['mode'], 'personal')
+                summary = data['details']['summary'].lower()
+                self.assertIn('blocked', summary)
+                self.assertIn('no request', summary)
+                self.assertIn('antigravity', summary)
+                self.assertIn('this attempt', summary)
+                if route == 'native':
+                    self.assertIn('one independent local review', summary)
+                    self.assertIn('no review', summary)
+                else:
+                    self.assertNotIn('one independent local review', summary)
+                self.assertNotIn('PRIVATE', json.dumps(data))
+        self.assertFalse(self.forms)
+        self.assertEqual(self.provider.prompt_count, 0)
+        self.service.read_quota.assert_not_called()
 
     def test_stdio_consent(self):
         self.init()

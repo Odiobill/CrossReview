@@ -18,6 +18,9 @@ class PluginTests(unittest.TestCase):
             source_version = json.loads(source.read_text())['version']
             self.assertEqual(manifest['name'], 'crossreview')
             self.assertEqual(manifest['version'], source_version)
+            self.assertEqual(manifest['version'], '0.1.2')
+            self.assertIn('personal', manifest['description'].lower())
+            self.assertIn('blocked', manifest['interface']['longDescription'].lower())
             self.assertRegex(source_version, r'\A(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}\Z')
             ui = manifest['interface']
             self.assertEqual(ui['displayName'], 'CrossReview')
@@ -112,6 +115,10 @@ class PluginTests(unittest.TestCase):
                 self.assertIn(phrase, guidance)
             self.assertFalse(marker.exists())
             skill = (first / 'skills/crossreview/SKILL.md').read_text()
+            for instructions in (skill, guidance):
+                for term in ('personal mode', 'blocked', 'external_only', 'one independent local review',
+                             'version_check', 'refresh_quota'):
+                    self.assertIn(term, instructions.lower())
             for action in ('enable', 'disable', 'status', 'doctor'):
                 self.assertIn('$crossreview ' + action, skill)
 
