@@ -198,13 +198,13 @@ def _require_protocol_version(result: Json) -> None:
 
 
 @contextmanager
-def _anonymous(binary: Path, timeout_s: float):
+def _anonymous(binary: Path, timeout_s: float, check: isolation.ConfinementCheck | None = None):
     """Initialize an empty, offline ACP view shared with operator preflight."""
     deadline = time.monotonic() + min(timeout_s, 10)
     manifest, diff, prompt = {'files': {}, 'excluded': {}}, _hash(b''), b''
     digest = _hash(_json({'prompt': _hash(prompt), 'manifest': manifest, 'diff': diff}))
     package = Package(prompt, {}, digest, diff, manifest)
-    with isolation._confined(package, binary, isolation._provider_arguments(), lambda: True) as child:
+    with isolation._confined(package, binary, isolation._provider_arguments(), lambda: True, check=check) as child:
         transport = _Transport(child, deadline)
         transport.send({'id': 1, 'method': 'initialize', 'params': {'protocolVersion': 1,
                         'clientCapabilities': {}}})
@@ -220,16 +220,16 @@ def _anonymous(binary: Path, timeout_s: float):
         yield transport, child.root, version
 
 
-def doctor_version(cli: str | None, confinement: str) -> tuple[str | None, Json]:
+def doctor_version(cli: str | None, confinement: isolation.ConfinementCheck) -> tuple[str | None, Json]:
     if not cli:
         return None, dict(state='unavailable', reason='provider_unavailable')
-    if confinement != 'ready':
-        return None, dict(state='unavailable', reason=confinement)
+    if confinement.status != 'ready':
+        return None, dict(state='unavailable', reason=confinement.status)
     try:
         binary = diagnostic_binary(cli)
         if binary is None:
             return None, dict(state='unsupported', reason='untrusted_installation')
-        with _anonymous(binary, 2) as (_, _, version):
+        with _anonymous(binary, 2, confinement) as (_, _, version):
             return version, dict(state='verified')
     except Blocked as error:
         return None, dict(state='failed', reason=error.code)

@@ -10,7 +10,7 @@ from time import monotonic
 
 from .acp import doctor_version, run_turn
 from .contracts import Assignment, Blocked, Host, Json, Outcome, REVIEW_KINDS
-from .isolation import confinement_status, sandbox
+from .isolation import ConfinementCheck, sandbox
 from .provider import (CLI_UNAVAILABLE, MODEL, PREVIEW_LIMIT, PROVIDER,
                        Destination, ProviderNotReady, ProviderStatus,
                        blockers, inspect_provider, readiness, require_ready)
@@ -188,14 +188,15 @@ class Service:
                                                        if index < 10 or r.route is None])
         if action == 'doctor':
             root = Path(__file__).resolve().parent.parent
+            confinement = ConfinementCheck()
             result.update(git=shutil.which('git'), cli=shutil.which('agy'), version=status.version,
-                          isolation=confinement_status(), state='accessible',
+                          isolation=confinement.status, state='accessible',
                           credits_protected=status.credits_protected, module=str(Path(__file__)),
                           plugin_manifest=(root / '.codex-plugin/plugin.json').is_file(),
                           mcp_config=(root / '.mcp.json').is_file(), host_registration='unverified',
                           provider_isolation='unverified')
             if self._production:
-                version, check = doctor_version(result['cli'], result['isolation'])
+                version, check = doctor_version(result['cli'], confinement)
                 result.update(version=version, version_check=check)
                 if version:
                     result['reasons'] = tuple(r for r in result['reasons'] if r != 'version_unverified')

@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from crossreview.contracts import Blocked, Host
-from crossreview.isolation import confinement_status
+from crossreview.isolation import _confined, confinement_status
 from crossreview.provider import inspect_provider
 from crossreview.service import Service
 from crossreview.state import Store
@@ -34,8 +34,9 @@ class DoctorTests(unittest.TestCase):
         self.cli.parent.mkdir(parents=True)
         shutil.copy(sys.executable, self.cli)
         self.enterContext(patch.dict(os.environ, HOME=str(self.home), PATH=str(self.cli.parent)))
-        self.isolation = self.enterContext(patch('crossreview.service.confinement_status', return_value='ready'))
-        self.launch = self.enterContext(patch('crossreview.isolation._confined', side_effect=lambda *a: peer('doctor')))
+        self.isolation = self.enterContext(patch('crossreview.isolation.confinement_status', return_value='ready'))
+        self.launch = self.enterContext(patch('crossreview.isolation._confined',
+                                              side_effect=lambda *a, **kw: peer('doctor')))
 
     def doctor(self):
         return self.service.manage(self.host, 'doctor', self.fail)
@@ -106,7 +107,7 @@ class DoctorTests(unittest.TestCase):
         for mode in ('doctor', 'identity', 'version', 'digits', 'length', 'protocol_float',
                      'initialize_id', 'malformed', 'timeout'):
             with self.subTest(mode=mode):
-                self.launch.side_effect = lambda *a: peer(mode)
+                self.launch.side_effect = lambda *a, **kw: peer(mode)
                 start = time.monotonic()
                 if mode == 'doctor':
                     self.assertEqual(self.doctor()['version'], '1.5.30')
@@ -116,7 +117,7 @@ class DoctorTests(unittest.TestCase):
 
     def test_launch_and_teardown_failure(self):
         @contextmanager
-        def teardown_failure(*args):
+        def teardown_failure(*args, **kwargs):
             with peer('doctor') as child:
                 yield child
             raise subprocess.TimeoutExpired(['SECRET'], 1)
@@ -132,6 +133,20 @@ class DoctorTests(unittest.TestCase):
         self.cli.unlink()
         self.assert_unknown('unavailable')
         self.launch.assert_not_called()
+
+    def test_one_namespace_check_per_doctor(self):
+        def launch(command, root):
+            child = self.enterContext(peer('doctor'))
+            child.shutdown = child.stdin.close
+            return child
+
+        self.launch.side_effect = _confined
+        self.isolation.side_effect = ['ready', 'namespace_unavailable']
+        with patch('crossreview.isolation._start', side_effect=launch) as start:
+            self.assertEqual(self.doctor()['version'], '1.5.30')
+            self.assertEqual(self.doctor()['version_check'],
+                             dict(state='unavailable', reason='namespace_unavailable'))
+            start.assert_called_once()
 
     def test_untrusted_or_ambiguous_cli(self):
         shadow = self.host.primary / 'agy'

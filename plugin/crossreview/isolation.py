@@ -124,12 +124,30 @@ def confinement_status() -> str:
         return 'namespace_unavailable'
 
 
+class ConfinementCheck:
+    """One local probe, reportable by doctor and valid for a single launch."""
+
+    def __init__(self):
+        self._status = confinement_status()
+
+    @property
+    def status(self) -> str:
+        return self._status
+
+    def consume(self) -> None:
+        if self._status != 'ready':
+            raise Blocked(self._status)
+        self._status = 'confinement_check_used'
+
+
 @contextmanager
 def _confined(package: Package, binary: Path, args: list[str], authorized: Callable[[], bool],
-              readonly_mounts: tuple[tuple[Path, str], ...] = ()):
-    status = confinement_status()
-    if status != 'ready':
-        raise Blocked(status)
+              readonly_mounts: tuple[tuple[Path, str], ...] = (), *, check: ConfinementCheck | None = None):
+    if check is None:
+        check = ConfinementCheck()
+    elif type(check) is not ConfinementCheck:
+        raise Blocked('invalid_confinement_check')
+    check.consume()
     with _staging() as root:
         materialize(package, root / 'project')
         command = _command(_BWRAP, root, binary, args, readonly_mounts)

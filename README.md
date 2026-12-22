@@ -73,6 +73,8 @@ Live Antigravity reviews and delegation are blocked in this preview. Installing 
 
 Ordinary status and doctor make no Google request. They may show a cached quota reading from the same workspace for up to five minutes. Read `readiness.summary` alongside `reasons`. A working sandbox or a verified version establishes only that local check.
 
+Doctor assumes the installed executables stay in place between validation and launch. Avoid updating or replacing the CLI or Bubblewrap while doctor runs.
+
 | Code | Meaning |
 | --- | --- |
 | `provider_unavailable` | CrossReview could not find the CLI. Local features still work. |

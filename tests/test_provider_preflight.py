@@ -64,7 +64,7 @@ class PreflightTests(unittest.TestCase):
         for mode in ('good', 'success', 'session_id', 'initialize_id', 'protocol', 'protocol_float',
                      'identity', 'version', 'malformed', 'wrong_error', 'timeout'):
             with self.subTest(mode=mode), patch('crossreview.isolation._confined',
-                                                side_effect=lambda *args: peer(mode)) as launch:
+                                                side_effect=lambda *args, **kwargs: peer(mode)) as launch:
                 result = preflight(Path(sys.executable), timeout_s=0.25)
                 self.assertEqual(result['anonymous_handshake'], 'passed' if mode == 'good' else 'failed')
                 self.assertTrue(result['release_blocked'])
@@ -75,7 +75,7 @@ class PreflightTests(unittest.TestCase):
 
     def test_teardown_timeout_sanitized(self):
         @contextmanager
-        def timed_out(*args):
+        def timed_out(*args, **kwargs):
             with peer('good') as child:
                 yield child
             raise subprocess.TimeoutExpired(['/private/SECRET'], 2)

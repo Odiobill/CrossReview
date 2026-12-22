@@ -4,11 +4,13 @@ from pathlib import Path
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from crossreview.contracts import Blocked
-from crossreview.isolation import _command, _confined, _provider_arguments, _start, confinement_status, sandbox
+from crossreview.isolation import (ConfinementCheck, _command, _confined, _provider_arguments,
+                                   _start, confinement_status, sandbox)
 from crossreview.provider import Destination, settings
 from crossreview.screen import Package, _hash, _json
 
@@ -94,6 +96,17 @@ class IsolationTests(unittest.TestCase):
             with self.assertRaisesRegex(Blocked, 'bubblewrap_unavailable'):
                 with offline_probe(package(), Path(__file__).parent / "fixtures" / "view_probe.py"):
                     pass
+
+    def test_confined_rejects_unchecked_or_used_probe(self):
+        with patch('crossreview.isolation.confinement_status', return_value='ready'):
+            used = ConfinementCheck()
+            used.consume()
+        with patch('crossreview.isolation._start') as start:
+            for check in ('ready', SimpleNamespace(status='ready', consume=lambda: None), used):
+                with self.subTest(check=check), self.assertRaises(Blocked):
+                    with _confined(package(), Path('/synthetic'), [], lambda: True, check=check):
+                        self.fail('unexpected launch')
+            start.assert_not_called()
 
     def test_live_launch_is_blocked(self):
         with self.assertRaisesRegex(Blocked, 'provider_not_ready'):
