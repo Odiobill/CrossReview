@@ -229,7 +229,10 @@ class Service:
             key = ((job.run, job.gate, job.round) if job.origin == 'workflow'
                    else host.request_id or (job.kind, job.worktree_id, job.target_mode))
             assignment = sha256(repr(key).encode()).hexdigest()
-            grant = self._authorize(host, repo, dest, assignment, ask, cancel)
+            try:
+                grant = self._authorize(host, repo, dest, assignment, ask, cancel)
+            except ProviderNotReady as error:
+                return _result('incomplete', error.reasons, unsent=True)
             if cancel.is_set() or grant.decision in ('awaiting', 'stale', 'cancelled'):
                 return _result('pending', 'consent_pending')
             if not self.store.current(grant):
@@ -275,9 +278,18 @@ class Service:
                         package_digest=package.digest, digest_scope='prompt, manifest and diff',
                         excluded=package.manifest['excluded'], possibly_disclosed=False)
 
+        # The monitor can detect lost readiness first and shut down the provider.
+        # Keep its reasons even if the turn then reports only a transport failure.
+        readiness_reasons = ()
+
         def current():
-            return (not cancel.is_set() and require_ready(self.inspect()) == grant.dest
-                    and self.store.current(grant) and not cancel.is_set())
+            nonlocal readiness_reasons
+            try:
+                return (not cancel.is_set() and require_ready(self.inspect()) == grant.dest
+                        and self.store.current(grant) and not cancel.is_set())
+            except ProviderNotReady as error:
+                readiness_reasons = error.reasons
+                raise
 
         def matches():
             return (resolve(host.primary, job.worktree_id) == snapshot.repo
@@ -317,6 +329,8 @@ class Service:
                 return result
             reason = 'authorization_withdrawn'
         except Blocked as error:
+            if isinstance(error, ProviderNotReady):
+                readiness_reasons = error.reasons
             reason = error.code
         except Exception:
             reason = 'provider_failed'
@@ -328,8 +342,10 @@ class Service:
         if cancel.is_set() or not same:
             self.ledger.advance(claim, stage, 'interrupted')
             return _result('pending', 'cancelled' if cancel.is_set() else 'inputs_changed', claim.id, metadata)
+        unsent = bool(readiness_reasons) and not metadata['possibly_disclosed']
+        reason = readiness_reasons or reason
         if _native(job):
             won = self.ledger.advance(claim, stage, 'native')
-            return _result('fallback' if won else 'pending', reason, claim.id, metadata)
+            return _result('fallback' if won else 'pending', reason, claim.id, metadata, unsent=unsent)
         self.ledger.advance(claim, stage, 'uncertain' if stage == 'submitted' else 'interrupted')
-        return _result('unavailable', reason, claim.id, metadata)
+        return _result('unavailable', reason, claim.id, metadata, unsent=unsent)

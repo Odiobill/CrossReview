@@ -61,6 +61,64 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(result.state, 'complete')
         self.assertEqual(self.provider.prompt_count, 1)
 
+    def lose_readiness(self):
+        self.provider.status = replace(self.provider.status, model=None, credits_protected=None,
+                                       reasons=('model_unverified', 'effective_credits_unverified'))
+
+    def test_readiness_lost_during_consent(self):
+        def accept(challenge):
+            self.lose_readiness()
+            return 'accept'
+
+        self.ask = accept
+        result = self.execute()
+        self.assertEqual((result.state, result.route, result.receipt_id), ('incomplete', 'none', None))
+        self.assertEqual(result.limitations, ('model_unverified', 'effective_credits_unverified'))
+        self.assertIn('No request', result.details['summary'])
+        self.assertEqual(self.provider.prompt_count, 0)
+        self.assertEqual(self.service.ledger.recent(self.repo.key), [])
+        self.assertNotEqual(self.service.manage(self.host, 'status', self.fail)['grant'], 'enabled')
+
+    def test_readiness_lost_before_sandbox_launch(self):
+        def staging(package, destination, authorized):
+            self.lose_readiness()
+            return self.provider.sandbox(package, destination, authorized)
+
+        self.service.sandbox = staging
+        result = self.execute()
+        self.assertEqual((result.state, result.route), ('fallback', 'native'))
+        self.assertFalse(result.metadata['possibly_disclosed'])
+        self.assertEqual(result.limitations, ('model_unverified', 'effective_credits_unverified'))
+        self.assertIn('No request', result.details['summary'])
+        self.assertEqual(self.provider.prompt_count, 0)
+
+    def test_readiness_lost_after_submission(self):
+        self.provider.before_return = self.lose_readiness
+        result = self.execute()
+        self.assertEqual((result.state, result.route), ('fallback', 'native'))
+        self.assertTrue(result.metadata['possibly_disclosed'])
+        self.assertEqual(result.limitations, ('model_unverified', 'effective_credits_unverified'))
+        self.assertNotIn('no request', result.details['summary'].lower())
+        self.assertTrue(result.receipt_id)
+        repeat = self.execute()
+        self.assertEqual((repeat.state, repeat.route, repeat.receipt_id), ('pending', 'none', result.receipt_id))
+        self.assertEqual(self.provider.prompt_count, 1)
+
+    def test_monitor_detects_readiness_loss_after_launch(self):
+        self.job = replace(self.job, external_only=True)
+        self.provider.silent = True
+        with ThreadPoolExecutor() as pool:
+            future = pool.submit(self.execute)
+            self.assertTrue(self.provider.started.wait(4))
+            self.lose_readiness()
+            result = future.result(4)
+        self.assertTrue(self.provider.terminated)
+        self.assertEqual((result.state, result.route), ('unavailable', 'none'))
+        self.assertTrue(result.metadata['possibly_disclosed'])
+        self.assertEqual(result.limitations, ('model_unverified', 'effective_credits_unverified'))
+        self.assertIsNone(result.details)
+        self.assertEqual(self.service.ledger.recent(self.repo.key)[0].state, 'uncertain')
+
     def test_disable_while_waiting(self):
         provider, store = self.provider, self.store
         provider.silent = True
