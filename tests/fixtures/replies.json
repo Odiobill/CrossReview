@@ -1,0 +1,529 @@
+{
+  "ordinary": {
+    "positive": {
+      "body": {
+        "kind": "ordinary",
+        "decision": "approve",
+        "dimensions": {
+          "conclusion": {
+            "decision": "approve",
+            "claim": "Checked behavior",
+            "reference": "src.py"
+          }
+        },
+        "findings": [],
+        "dispositions": [],
+        "deferred": [],
+        "questions": [],
+        "limitations": []
+      },
+      "state": "complete",
+      "decision": "approve"
+    },
+    "negative": {
+      "body": {
+        "kind": "ordinary",
+        "decision": "open",
+        "dimensions": {
+          "conclusion": {
+            "decision": "open",
+            "claim": "Checked behavior",
+            "reference": "src.py"
+          }
+        },
+        "findings": [
+          {
+            "id": "F2",
+            "severity": "major",
+            "claim": "Failure",
+            "evidence": "src.py"
+          }
+        ],
+        "dispositions": [],
+        "deferred": [],
+        "questions": [],
+        "limitations": []
+      },
+      "state": "complete",
+      "decision": "open"
+    },
+    "contradictory": {
+      "body": {
+        "kind": "ordinary",
+        "decision": "approve",
+        "dimensions": {
+          "conclusion": {
+            "decision": "open",
+            "claim": "Checked behavior",
+            "reference": "src.py"
+          }
+        },
+        "findings": [
+          {
+            "id": "F2",
+            "severity": "major",
+            "claim": "Failure",
+            "evidence": "src.py"
+          }
+        ],
+        "dispositions": [],
+        "deferred": [],
+        "questions": [],
+        "limitations": []
+      },
+      "state": "invalid",
+      "decision": null
+    },
+    "incomplete": {
+      "body": {
+        "kind": "ordinary",
+        "decision": "approve",
+        "dimensions": {},
+        "findings": [],
+        "dispositions": [],
+        "deferred": [],
+        "questions": [],
+        "limitations": []
+      },
+      "state": "invalid",
+      "decision": null
+    },
+    "delegated": {
+      "body": {
+        "kind": "delegate",
+        "text": "Draft text",
+        "sources": [
+          "src.py"
+        ],
+        "limitations": []
+      },
+      "state": "invalid",
+      "decision": null
+    }
+  },
+  "document": {
+    "positive": {
+      "body": {
+        "kind": "document",
+        "decision": "approve",
+        "dimensions": {
+          "document": {
+            "decision": "approve",
+            "claim": "Checked behavior",
+            "reference": "src.py"
+          }
+        },
+        "findings": [],
+        "dispositions": [],
+        "deferred": [],
+        "questions": [],
+        "limitations": []
+      },
+      "state": "complete",
+      "decision": "approve"
+    },
+    "negative": {
+      "body": {
+        "kind": "document",
+        "decision": "open",
+        "dimensions": {
+          "document": {
+            "decision": "open",
+            "claim": "Checked behavior",
+            "reference": "src.py"
+          }
+        },
+        "findings": [],
+        "dispositions": [],
+        "deferred": [],
+        "questions": [
+          "What happens on failure?"
+        ],
+        "limitations": []
+      },
+      "state": "complete",
+      "decision": "open"
+    },
+    "contradictory": {
+      "body": {
+        "kind": "document",
+        "decision": "approve",
+        "dimensions": {
+          "document": {
+            "decision": "open",
+            "claim": "Checked behavior",
+            "reference": "src.py"
+          }
+        },
+        "findings": [],
+        "dispositions": [],
+        "deferred": [],
+        "questions": [
+          "What happens on failure?"
+        ],
+        "limitations": []
+      },
+      "state": "invalid",
+      "decision": null
+    },
+    "incomplete": {
+      "body": {
+        "kind": "document",
+        "decision": "approve",
+        "dimensions": {},
+        "findings": [],
+        "dispositions": [],
+        "deferred": [],
+        "questions": [],
+        "limitations": []
+      },
+      "state": "invalid",
+      "decision": null
+    }
+  },
+  "task": {
+    "positive": {
+      "body": {
+        "kind": "task",
+        "decision": "approve",
+        "dimensions": {
+          "spec": {
+            "decision": "approve",
+            "claim": "Checked behavior",
+            "reference": "src.py"
+          },
+          "quality": {
+            "decision": "approve",
+            "claim": "Checked behavior",
+            "reference": "src.py"
+          }
+        },
+        "findings": [],
+        "dispositions": [],
+        "deferred": [],
+        "questions": [],
+        "limitations": []
+      },
+      "state": "complete",
+      "decision": "approve"
+    },
+    "negative": {
+      "body": {
+        "kind": "task",
+        "decision": "open",
+        "dimensions": {
+          "spec": {
+            "decision": "open",
+            "claim": "Checked behavior",
+            "reference": "src.py"
+          },
+          "quality": {
+            "decision": "approve",
+            "claim": "Checked behavior",
+            "reference": "src.py"
+          }
+        },
+        "findings": [
+          {
+            "id": "F2",
+            "severity": "major",
+            "claim": "Failure",
+            "evidence": "src.py"
+          }
+        ],
+        "dispositions": [],
+        "deferred": [],
+        "questions": [],
+        "limitations": []
+      },
+      "state": "complete",
+      "decision": "open"
+    },
+    "contradictory": {
+      "body": {
+        "kind": "task",
+        "decision": "approve",
+        "dimensions": {
+          "spec": {
+            "decision": "open",
+            "claim": "Checked behavior",
+            "reference": "src.py"
+          },
+          "quality": {
+            "decision": "approve",
+            "claim": "Checked behavior",
+            "reference": "src.py"
+          }
+        },
+        "findings": [
+          {
+            "id": "F2",
+            "severity": "major",
+            "claim": "Failure",
+            "evidence": "src.py"
+          }
+        ],
+        "dispositions": [],
+        "deferred": [],
+        "questions": [],
+        "limitations": []
+      },
+      "state": "invalid",
+      "decision": null
+    },
+    "incomplete": {
+      "body": {
+        "kind": "task",
+        "decision": "approve",
+        "dimensions": {
+          "quality": {
+            "decision": "approve",
+            "claim": "Checked behavior",
+            "reference": "src.py"
+          }
+        },
+        "findings": [],
+        "dispositions": [],
+        "deferred": [],
+        "questions": [],
+        "limitations": []
+      },
+      "state": "invalid",
+      "decision": null
+    }
+  },
+  "fix": {
+    "positive": {
+      "body": {
+        "kind": "fix",
+        "decision": "approve",
+        "dimensions": {
+          "new_breakage": {
+            "decision": "approve",
+            "claim": "Checked behavior",
+            "reference": "src.py"
+          }
+        },
+        "findings": [],
+        "dispositions": [
+          {
+            "id": "F1",
+            "status": "resolved",
+            "claim": "Verified fix",
+            "reference": "src.py"
+          }
+        ],
+        "deferred": [],
+        "questions": [],
+        "limitations": []
+      },
+      "state": "complete",
+      "decision": "approve"
+    },
+    "negative": {
+      "body": {
+        "kind": "fix",
+        "decision": "open",
+        "dimensions": {
+          "new_breakage": {
+            "decision": "open",
+            "claim": "Checked behavior",
+            "reference": "src.py"
+          }
+        },
+        "findings": [],
+        "dispositions": [
+          {
+            "id": "F1",
+            "status": "open",
+            "claim": "Verified fix",
+            "reference": "src.py"
+          }
+        ],
+        "deferred": [],
+        "questions": [],
+        "limitations": []
+      },
+      "state": "complete",
+      "decision": "open"
+    },
+    "contradictory": {
+      "body": {
+        "kind": "fix",
+        "decision": "approve",
+        "dimensions": {
+          "new_breakage": {
+            "decision": "open",
+            "claim": "Checked behavior",
+            "reference": "src.py"
+          }
+        },
+        "findings": [],
+        "dispositions": [
+          {
+            "id": "F1",
+            "status": "open",
+            "claim": "Verified fix",
+            "reference": "src.py"
+          }
+        ],
+        "deferred": [],
+        "questions": [],
+        "limitations": []
+      },
+      "state": "invalid",
+      "decision": null
+    },
+    "incomplete": {
+      "body": {
+        "kind": "fix",
+        "decision": "approve",
+        "dimensions": {
+          "new_breakage": {
+            "decision": "approve",
+            "claim": "Checked behavior",
+            "reference": "src.py"
+          }
+        },
+        "findings": [],
+        "dispositions": [],
+        "deferred": [],
+        "questions": [],
+        "limitations": []
+      },
+      "state": "invalid",
+      "decision": null
+    }
+  },
+  "branch": {
+    "positive": {
+      "body": {
+        "kind": "branch",
+        "decision": "approve",
+        "dimensions": {
+          "integration": {
+            "decision": "approve",
+            "claim": "Checked behavior",
+            "reference": "src.py"
+          }
+        },
+        "findings": [],
+        "dispositions": [
+          {
+            "id": "F1",
+            "status": "resolved",
+            "claim": "Verified fix",
+            "reference": "src.py"
+          }
+        ],
+        "deferred": [],
+        "questions": [],
+        "limitations": []
+      },
+      "state": "complete",
+      "decision": "approve"
+    },
+    "negative": {
+      "body": {
+        "kind": "branch",
+        "decision": "open",
+        "dimensions": {
+          "integration": {
+            "decision": "open",
+            "claim": "Checked behavior",
+            "reference": "src.py"
+          }
+        },
+        "findings": [
+          {
+            "id": "F2",
+            "severity": "major",
+            "claim": "Failure",
+            "evidence": "src.py"
+          }
+        ],
+        "dispositions": [
+          {
+            "id": "F1",
+            "status": "resolved",
+            "claim": "Verified fix",
+            "reference": "src.py"
+          }
+        ],
+        "deferred": [],
+        "questions": [],
+        "limitations": []
+      },
+      "state": "complete",
+      "decision": "open"
+    },
+    "contradictory": {
+      "body": {
+        "kind": "branch",
+        "decision": "approve",
+        "dimensions": {
+          "integration": {
+            "decision": "open",
+            "claim": "Checked behavior",
+            "reference": "src.py"
+          }
+        },
+        "findings": [
+          {
+            "id": "F2",
+            "severity": "major",
+            "claim": "Failure",
+            "evidence": "src.py"
+          }
+        ],
+        "dispositions": [
+          {
+            "id": "F1",
+            "status": "resolved",
+            "claim": "Verified fix",
+            "reference": "src.py"
+          }
+        ],
+        "deferred": [],
+        "questions": [],
+        "limitations": []
+      },
+      "state": "invalid",
+      "decision": null
+    },
+    "incomplete": {
+      "body": {
+        "kind": "branch",
+        "decision": "approve",
+        "dimensions": {
+          "integration": {
+            "decision": "approve",
+            "claim": "Checked behavior",
+            "reference": "src.py"
+          }
+        },
+        "findings": [],
+        "dispositions": [],
+        "deferred": [],
+        "questions": [],
+        "limitations": []
+      },
+      "state": "invalid",
+      "decision": null
+    }
+  },
+  "delegate": {
+    "draft": {
+      "body": {
+        "kind": "delegate",
+        "text": "Draft text",
+        "sources": [
+          "src.py"
+        ],
+        "limitations": []
+      },
+      "state": "complete",
+      "decision": "delivered"
+    }
+  }
+}

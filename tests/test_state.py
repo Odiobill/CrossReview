@@ -1,0 +1,89 @@
+from pathlib import Path
+import tempfile
+import unittest
+
+from crossreview.contracts import Blocked
+from crossreview.provider import Destination
+from crossreview.state import Store
+
+
+class StateTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = Path(self.temp.name) / "state" / "state.sqlite"
+        self.key = "repo"
+        self.dest = Destination("google", "account", "gemini-4-neon-high")
+        self.other = Destination("google", "other", "gemini-4-neon-high")
+        self.one = Store(self.path)
+        self.two = Store(self.path)
+
+    def test_manual_enable_waits_for_disconnect(self):
+        with self.one.transaction() as con:
+            self.one.reserve_vault(con, self.key)
+        with self.assertRaisesRegex(Blocked, "vault_reserved"):
+            self.two.begin(self.key, self.dest, "manual", True)
+        with self.two.transaction() as con:
+            self.two.reserve_vault(con, None)
+        self.assertIsNone(self.one.begin(self.key, self.dest, "a", False))
+        self.assertIsNotNone(self.one.begin(self.key, self.dest, "a", True))
+
+    def test_enrollment_wins_and_failed_switch(self):
+        with self.one.transaction() as con:
+            self.one.reserve_vault(con, 'old')
+        challenge = self.two.begin(self.key, self.other, 'a', True)
+        for decision in ('awaiting', 'enabled'):
+            with self.assertRaises(Blocked):
+                with self.one.transaction() as con:
+                    self.one.reserve_vault(con, self.key)
+            with self.two.transaction() as con:
+                self.assertEqual(self.two.vault_key(con), 'old')
+            if decision == 'awaiting':
+                self.two.decide(challenge, 'accept')
+        self.two.disable(self.key)
+        with self.one.transaction() as con:
+            self.one.reserve_vault(con, self.key)
+        self.assertFalse(self.two.current(self.two.decide(challenge, 'accept')))
+        self.assertEqual(self.two.status('old', self.dest).decision, 'disabled')
+
+    def test_disable_wins(self):
+        one, two, key, dest = self.one, self.two, self.key, self.dest
+        pending = one.begin(key, dest, "r1", False)
+        self.assertIsNone(two.begin(key, dest, "r1", False))
+        self.assertIsNone(two.begin(key, dest, "r2", False))
+        two.disable(key)
+        self.assertFalse(one.current(one.decide(pending, "accept")))
+        self.assertIsNone(one.begin(key, dest, "r2", False))
+        replacement = two.begin(key, dest, "manual", True)
+        enabled = two.decide(replacement, "accept")
+        self.assertTrue(one.current(enabled))
+        self.assertFalse(one.current(one.decide(pending, "accept")))
+        self.assertIsNone(one.begin(key, self.other, "r3", False))
+        two.disable(key)
+        self.assertFalse(one.current(enabled))
+
+    def test_decline_and_cancel(self):
+        one, key, dest = self.one, self.key, self.dest
+        form = one.begin(key, dest, "a", False)
+        one.decide(form, "cancel")
+        self.assertIsNone(one.begin(key, dest, "a", False))
+        form = one.begin(key, dest, "b", False)
+        one.decide(form, "decline")
+        self.assertIsNone(one.begin(key, dest, "c", False))
+        self.assertTrue(one.current(one.decide(one.begin(key, dest, "manual", True), "accept")))
+
+    def test_manual_recovers_abandoned_form(self):
+        one, two, key, dest = self.one, self.two, self.key, self.dest
+        abandoned = one.begin(key, dest, "a", False)
+        replacement = two.begin(key, dest, "manual", True)
+        self.assertFalse(one.current(one.decide(abandoned, "accept")))
+        self.assertTrue(two.current(two.decide(replacement, "accept")))
+
+    def test_unreadable_state(self):
+        self.path.chmod(0o644)
+        with self.assertRaises(Blocked):
+            self.one.status(self.key, self.dest)
+        self.path.chmod(0o600)
+        self.path.unlink()
+        with self.assertRaises(Blocked):
+            self.one.status(self.key, self.dest)

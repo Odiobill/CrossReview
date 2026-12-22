@@ -1,0 +1,101 @@
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from crossreview.contracts import Blocked
+from crossreview.repository import resolve
+from crossreview.snapshot import freeze, unchanged
+from tests.cases import case
+from tests.repos import make_repo, link, run
+
+
+class SnapshotTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.a = make_repo(Path(temp.name) / 'a')
+        self.base = resolve(self.a, None).head
+
+    def job(self, kind='ordinary', **kwargs):
+        return replace(case(kind), base=self.base, head=None, context_paths=(), **kwargs)
+
+    def commit(self, value):
+        (self.a / 'file.txt').write_text(value)
+        run(self.a, 'commit', '-qam', value)
+        return resolve(self.a, None).head
+
+    def materials(self, job):
+        for role, name in job.artifacts:
+            path = self.a / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(role)
+        return job
+
+    def test_selected_worktree_only(self):
+        b = link(self.a, self.a.parent / 'b')
+        (self.a / 'file.txt').write_text('from A\n')
+        (b / 'file.txt').write_text('from B\n')
+        (b / 'unselected.txt').write_text('private')
+        snap = freeze(resolve(b, None), self.job(target_mode='working'))
+        self.assertEqual(snap.files['file.txt'], b'from B\n')
+        self.assertNotIn('unselected.txt', snap.files)
+        (b / 'file.txt').write_text('changed again\n')
+        self.assertFalse(unchanged(snap))
+
+    def test_task_and_fix_ranges(self):
+        first = self.commit('first')
+        second = self.commit('second')
+        task = self.materials(self.job('task'))
+        snap = freeze(resolve(self.a, None), replace(task, head=second))
+        self.assertEqual(snap.commits, (first, second))
+        self.assertIn(b'synthetic', snap.diff)
+        self.assertIn(b'second', snap.diff)
+        third = self.commit('third')
+        fix = self.materials(self.job('fix'))
+        snap = freeze(resolve(self.a, None), replace(fix, base=second, head=third))
+        self.assertEqual(snap.commits, (third,))
+        self.assertNotIn(b'synthetic', snap.diff)
+
+    def test_branch_merge_base(self):
+        run(self.a, 'branch', 'other')
+        head = self.commit('head')
+        run(self.a, 'checkout', '-q', 'other')
+        other = self.commit('other')
+        job = self.materials(self.job('branch'))
+        snap = freeze(resolve(self.a, None), replace(job, base=other, head=head))
+        self.assertEqual(snap.base, self.base)
+
+    def test_draft_edit(self):
+        job = self.materials(self.job('document', target_mode='draft'))
+        snap = freeze(resolve(self.a, None), job)
+        self.assertTrue(unchanged(snap))
+        (self.a / dict(job.artifacts)['document']).write_text('edited')
+        self.assertFalse(unchanged(snap))
+
+    def test_missing_base(self):
+        with self.assertRaises(Blocked):
+            freeze(resolve(self.a, None), replace(self.job(), base='missing'))
+
+    def test_symlink_intermediate_and_nested_repository(self):
+        outside = self.a.parent / 'outside'
+        outside.mkdir()
+        (outside / 'file').write_text('secret')
+        (self.a / 'link').symlink_to(outside, target_is_directory=True)
+        for selected in ('link/file', 'nested/file.txt'):
+            if selected.startswith('nested'):
+                make_repo(self.a / 'nested')
+            with self.assertRaises(Blocked):
+                freeze(resolve(self.a, None), self.job(target_mode='working', untracked_paths=(selected,)))
+
+    def test_staged_deletion_does_not_read_untracked_replacement(self):
+        run(self.a, 'rm', '--cached', 'file.txt')
+        (self.a / 'file.txt').write_text('private replacement')
+        repo = resolve(self.a, None)
+        job = self.job(target_mode='working')
+        snap = freeze(repo, job)
+        self.assertNotIn('file.txt', snap.files)
+        self.assertEqual(snap.before['file.txt'], b'synthetic\n')
+        self.assertNotIn(b'private replacement', snap.diff)
+        selected = freeze(repo, replace(job, untracked_paths=('file.txt',)))
+        self.assertEqual(selected.files['file.txt'], b'private replacement')

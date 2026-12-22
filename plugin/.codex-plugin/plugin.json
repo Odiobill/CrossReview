@@ -1,0 +1,33 @@
+{
+  "name": "crossreview",
+  "version": "0.1.1",
+  "description": "Local diagnostics and an optional Markdown vault for project memory. Live Antigravity code review and read-only delegation are currently blocked.",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "author": {
+    "name": "CrossReview"
+  },
+  "interface": {
+    "displayName": "CrossReview",
+    "shortDescription": "Code review and project memory",
+    "longDescription": "Independent perspectives. Shared knowledge. Check your local setup and save or recall project decisions in an optional Git-backed Markdown vault. The service requires Linux, Python 3.11+, Git and Bubblewrap. Live code review and read-only delegation through Antigravity are blocked pending account and isolation checks.",
+    "developerName": "CrossReview",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ],
+    "defaultPrompt": [
+      "$crossreview doctor",
+      "$crossreview status",
+      "$crossreview vault status"
+    ],
+    "brandColor": "#4332C5",
+    "brandColorDark": "#7060E8",
+    "composerIcon": "./assets/crossreview.svg",
+    "composerIconDark": "./assets/crossreview-dark.svg",
+    "logo": "./assets/crossreview.svg",
+    "logoDark": "./assets/crossreview-dark.svg"
+  }
+}

@@ -1,0 +1,309 @@
+"""One local controller call, from enrollment to receipt."""
+from collections.abc import Callable
+from contextlib import contextmanager
+from dataclasses import replace
+from hashlib import sha256
+from pathlib import Path
+import shutil
+from threading import Event, Lock, Thread
+from time import monotonic
+
+from .acp import run_turn
+from .contracts import Assignment, Blocked, Host, Json, Outcome, REVIEW_KINDS
+from .isolation import confinement_status, sandbox
+from .provider import Destination, MODEL, PROVIDER, ProviderStatus, inspect_provider, require_ready
+from .quota import read_quota
+from .receipts import Ledger
+from .repository import registered, resolve
+from .screen import prepare
+from .snapshot import freeze
+from .state import Challenge, Store
+from .verdicts import assess
+
+Ask = Callable[[Challenge], str]
+
+
+def _result(state, reason, receipt=None, metadata=None):
+    return Outcome(state, 'native' if state == 'fallback' else 'none',
+                   None, (), (reason,), receipt, metadata=metadata)
+
+
+def _native(job):
+    return job.kind in REVIEW_KINDS and not job.external_only
+
+
+@contextmanager
+def _watch(process, current):
+    done = Event()
+    withdrawn = Event()
+
+    def monitor():
+        while not done.wait(0.05):
+            try:
+                if current():
+                    continue
+            except Exception:
+                pass
+            withdrawn.set()
+            try:
+                process.shutdown()
+            except Exception:
+                # The sandbox also performs bounded cleanup on context exit.
+                pass
+            break
+
+    thread = Thread(target=monitor)
+    thread.start()
+    try:
+        yield
+        if withdrawn.is_set():
+            raise Blocked('authorization_withdrawn')
+    finally:
+        done.set()
+        thread.join()
+
+
+class Service:
+    def __init__(self, store: Store, provider=None):
+        self.store = store
+        self.ledger = Ledger(store)
+        self.read_quota = read_quota
+        self._quota_refresh_lock = Lock()
+        self._quota_cache_lock = Lock()
+        self._quota_cache = None
+        self.inspect = provider.inspect_provider if provider else inspect_provider
+        self.sandbox = provider.sandbox if provider else sandbox
+        self.turn = provider.run_turn if provider else run_turn
+
+    def _authorize(self, host, repo, dest, assignment, ask, cancel, manual=False):
+        challenge = self.store.begin(repo.key, dest, assignment, manual)
+        if challenge is None:
+            return self.store.status(repo.key, dest)
+        answer = 'cancel'
+        try:
+            choice = ask(replace(challenge, project=str(host.primary), target=str(repo.root)))
+            if choice == 'decline':
+                answer = 'decline'
+            elif (choice == 'accept' and not cancel.is_set()
+                  and resolve(host.primary, repo.worktree_id) == repo
+                  and require_ready(self.inspect()) == dest):
+                answer = 'accept'
+        finally:
+            grant = self.store.decide(challenge, answer)
+        if choice == 'cancel':
+            return replace(grant, decision='cancelled')
+        if choice == 'form_unavailable' and grant.decision != 'stale':
+            return replace(grant, decision='form_unavailable')
+        return grant
+
+    def _check_vault(self, repo):
+        with self.store.transaction() as con:
+            if self.store.vault_key(con) == repo.key:
+                raise Blocked('vault_reserved')
+
+    def _quota(self, host, repo, refresh, ask_quota, cancel):
+        scope = (host.primary, repo.key, repo.worktree_id)
+        local = dict(state='not_checked')
+        unavailable = dict(state='unavailable', reason='quota_not_authorized')
+        if host.local_only or host.role == 'child':
+            return unavailable if refresh else local
+        with self._quota_cache_lock:
+            if self._quota_cache:
+                workspace, expiry, observation = self._quota_cache
+                if monotonic() >= expiry:
+                    self._quota_cache = None
+                elif not refresh and workspace == scope:
+                    return dict(observation, cached=True)
+        if not refresh:
+            return local
+        if not self._quota_refresh_lock.acquire(blocking=False):
+            return dict(state='unavailable', reason='quota_busy')
+        try:
+            if cancel.is_set() or not ask_quota or ask_quota() != 'accept' or cancel.is_set():
+                return unavailable
+            with self._quota_cache_lock:
+                self._quota_cache = None
+            try:
+                observation = self.read_quota(cancel)
+            except Exception:
+                return dict(state='unavailable', reason='quota_command_failed')
+            if cancel.is_set():
+                return dict(state='unavailable', reason='cancelled')
+            if observation['state'] != 'available':
+                return observation
+            with self._quota_cache_lock:
+                self._quota_cache = scope, monotonic() + 300, observation
+            return dict(observation, cached=False)
+        finally:
+            self._quota_refresh_lock.release()
+
+    def manage(self, host: Host, action: str, ask: Ask, *, refresh_quota: bool = False,
+               ask_quota: Callable[[], str] | None = None, cancel: Event | None = None) -> Json:
+        if type(refresh_quota) is not bool or (refresh_quota and action not in ('status', 'doctor')):
+            raise Blocked('invalid_arguments')
+        if action not in ('status', 'enable', 'disable', 'doctor'):
+            raise Blocked('invalid_action')
+        repo = resolve(host.primary, None)
+        if action == 'enable':
+            self._check_vault(repo)
+        if action == 'disable':
+            self.store.disable(repo.key)
+            status = ProviderStatus(PROVIDER, None, None, None, None, ('offline_disable',))
+        else:
+            status = self.inspect()
+        if action == 'enable':
+            if host.local_only or host.role == 'child':
+                raise Blocked('restricted_controller')
+            dest = require_ready(status)
+            self._authorize(host, repo, dest, 'manual', ask, Event(), True)
+        if status.account_key:
+            dest = Destination(PROVIDER, status.account_key, MODEL)
+            decision = self.store.status(repo.key, dest).decision
+        else:
+            decision = self.store.offline_status(repo.key)
+        recent = self.ledger.recent(repo.key)
+        result = dict(repository=str(repo.common), worktree=str(repo.root), worktree_id=repo.worktree_id,
+                      registered={key: str(path) for key, path in registered(host.primary).items()},
+                      account=status.account_key, destination=PROVIDER, model=MODEL, grant=decision,
+                      reasons=status.reasons, recent=[dict(id=r.id, state=r.state, route=r.route)
+                                                      for index, r in enumerate(recent)
+                                                      if index < 10 or r.route is None])
+        if action == 'doctor':
+            root = Path(__file__).resolve().parent.parent
+            result.update(git=shutil.which('git'), cli=shutil.which('agy'), version=status.version,
+                          isolation=confinement_status(), state='accessible',
+                          credits_protected=status.credits_protected, module=str(Path(__file__)),
+                          plugin_manifest=(root / '.codex-plugin/plugin.json').is_file(),
+                          mcp_config=(root / '.mcp.json').is_file(), host_registration='unverified',
+                          provider_isolation='unverified')
+        if action in ('status', 'doctor'):
+            result['quota'] = self._quota(host, repo, refresh_quota, ask_quota, cancel or Event())
+        return result
+
+    def execute(self, host: Host, job: Assignment, ask: Ask, cancel: Event) -> Outcome:
+        if host.local_only or host.role == 'child' or (job.kind == 'delegate' and job.origin != 'user'):
+            return _result('unavailable', 'restricted_controller')
+        if cancel.is_set():
+            return _result('pending', 'cancelled')
+        try:
+            repo = resolve(host.primary, job.worktree_id)
+            self._check_vault(repo)
+            job = replace(job, worktree_id=repo.worktree_id)
+            snapshot = freeze(repo, job)
+            if cancel.is_set():
+                return _result('pending', 'cancelled')
+            status = self.inspect()
+            try:
+                dest = require_ready(status)
+            except Blocked:
+                dest = Destination(PROVIDER, status.account_key or '', MODEL)
+                grant = self.store.status(repo.key, dest)
+                reason = status.reasons[0] if status.reasons else 'provider_not_ready'
+                return self._unsent(host, snapshot, grant, cancel, reason)
+            key = ((job.run, job.gate, job.round) if job.origin == 'workflow'
+                   else host.request_id or (job.kind, job.worktree_id, job.target_mode))
+            assignment = sha256(repr(key).encode()).hexdigest()
+            grant = self._authorize(host, repo, dest, assignment, ask, cancel)
+            if cancel.is_set() or grant.decision in ('awaiting', 'stale', 'cancelled'):
+                return _result('pending', 'consent_pending')
+            if not self.store.current(grant):
+                return self._unsent(host, snapshot, grant, cancel, grant.decision)
+            if resolve(host.primary, job.worktree_id) != repo or freeze(repo, job) != snapshot:
+                return _result('pending', 'inputs_changed')
+            try:
+                package = prepare(snapshot, job)
+            except Blocked as error:
+                return self._unsent(host, snapshot, grant, cancel, error.code)
+            claim = self.ledger.claim(grant, host, job, package, fingerprint=snapshot.fingerprint)
+            if not claim.owner:
+                if not cancel.is_set() and _native(job) and self.ledger.take_native(claim):
+                    return _result('fallback', claim.state, claim.id)
+                return _result('pending', claim.state, claim.id)
+            try:
+                return self._dispatch(host, snapshot, package, grant, claim, cancel)
+            finally:
+                self.ledger.release(claim)
+        except Blocked as error:
+            return _result('incomplete', error.code)
+        except Exception:
+            return _result('incomplete', 'service_failed')
+
+    def _unsent(self, host, snapshot, grant, cancel, reason):
+        job = snapshot.job
+        if resolve(host.primary, job.worktree_id) != snapshot.repo or freeze(snapshot.repo, job) != snapshot:
+            return _result('pending', 'inputs_changed')
+        if cancel.is_set():
+            return _result('pending', 'cancelled')
+        if not _native(job):
+            return _result('unavailable', reason)
+        claim = self.ledger.claim(grant, host, job, None, fingerprint=snapshot.fingerprint)
+        won = claim.owner or self.ledger.take_native(claim)
+        return _result('fallback' if won else 'pending', reason, claim.id)
+
+    def _dispatch(self, host, snapshot, package, grant, claim, cancel):
+        job = snapshot.job
+        stage = 'reserved'
+        metadata = dict(base=snapshot.base, head=snapshot.head, provider=grant.dest.provider,
+                        input_fingerprint=snapshot.fingerprint,
+                        model=grant.dest.model, worktree_id=job.worktree_id,
+                        package_digest=package.digest, digest_scope='prompt, manifest and diff',
+                        excluded=package.manifest['excluded'], possibly_disclosed=False)
+
+        def current():
+            return (not cancel.is_set() and require_ready(self.inspect()) == grant.dest
+                    and self.store.current(grant) and not cancel.is_set())
+
+        def matches():
+            return (resolve(host.primary, job.worktree_id) == snapshot.repo
+                    and freeze(snapshot.repo, job) == snapshot
+                    and prepare(snapshot, job) == package)
+
+        def authorized():
+            return current() and matches() and current()
+
+        def authorize_launch():
+            if not authorized():
+                return False
+            metadata['possibly_disclosed'] = True
+            return True
+
+        def submitted():
+            nonlocal stage
+            if not self.ledger.advance(claim, stage, 'submitted'):
+                return False
+            stage = 'submitted'
+            return True
+
+        try:
+            if not authorized():
+                raise Blocked('authorization_withdrawn')
+            with self.sandbox(package, grant.dest, authorize_launch) as process, _watch(process, current):
+                reply = self.turn(process, grant.dest, package, authorized, submitted, heartbeat=current)
+            if reply.model != grant.dest.model:
+                raise Blocked('model_mismatch')
+            result = assess(job, reply, set(package.files) | set(snapshot.before))
+            if result.state != 'complete':
+                raise Blocked('invalid_response')
+            accepted = dict(metadata, report_digest=sha256(reply.text.encode()).hexdigest(),
+                            observed_reads=reply.observed_reads)
+            result = replace(result, receipt_id=claim.id, metadata=accepted)
+            if authorized() and self.ledger.finish(claim, result):
+                return result
+            reason = 'authorization_withdrawn'
+        except Blocked as error:
+            reason = error.code
+        except Exception:
+            reason = 'provider_failed'
+
+        try:
+            same = matches()
+        except Exception:
+            same = False
+        if cancel.is_set() or not same:
+            self.ledger.advance(claim, stage, 'interrupted')
+            return _result('pending', 'cancelled' if cancel.is_set() else 'inputs_changed', claim.id, metadata)
+        if _native(job):
+            won = self.ledger.advance(claim, stage, 'native')
+            return _result('fallback' if won else 'pending', reason, claim.id, metadata)
+        self.ledger.advance(claim, stage, 'uncertain' if stage == 'submitted' else 'interrupted')
+        return _result('unavailable', reason, claim.id, metadata)

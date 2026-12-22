@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "crossreview": {
+      "command": "python3",
+      "args": ["-ISB", "./launch.py"],
+      "cwd": ".",
+      "tool_timeout_sec": 480
+    }
+  }
+}

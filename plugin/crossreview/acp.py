@@ -1,0 +1,320 @@
+"""Perform one bounded ACP review through a confined stdio session."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+import json
+import os
+from pathlib import PurePosixPath
+import select
+import time
+
+from .contracts import Blocked, Json
+from .isolation import SessionProcess
+from .provider import Destination
+from .screen import Package
+
+MAX_FRAME = 40 * 1024 * 1024
+MAX_REPLY = 1024 * 1024
+PATH_FIELDS = {'path', 'Path', 'filePath', 'file_path', 'AbsolutePath'}
+
+
+@dataclass(frozen=True)
+class Reply:
+    text: str
+    model: str
+    status: str
+    observed_reads: tuple[str, ...]
+
+
+def _unique_object(pairs: list[tuple]) -> Json:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise Blocked('acp_malformed')
+        result[key] = value
+    return result
+
+
+def _invalid_constant(value: str) -> None:
+    raise Blocked('acp_malformed')
+
+
+class _Transport:
+    def __init__(self, process: SessionProcess, deadline: float):
+        self.input = process.stdin.fileno()
+        self.output = process.stdout.fileno()
+        self.deadline = deadline
+        self.buffer = bytearray()
+        os.set_blocking(self.input, False)
+        os.set_blocking(self.output, False)
+
+    def remaining(self) -> float:
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise Blocked('acp_timeout')
+        return remaining
+
+    def send(self, message: Json) -> None:
+        data = memoryview((json.dumps({'jsonrpc': '2.0', **message}) + '\n').encode())
+        if len(data) > MAX_FRAME:
+            raise Blocked('acp_oversized')
+        try:
+            while data:
+                if not select.select([], [self.input], [], self.remaining())[1]:
+                    raise Blocked('acp_timeout')
+                try:
+                    data = data[os.write(self.input, data):]
+                except BlockingIOError:
+                    continue
+        except OSError as exc:
+            raise Blocked('acp_transport_failed') from exc
+
+    def receive(self) -> Json:
+        try:
+            while True:
+                self.remaining()
+                newline = self.buffer.find(b'\n')
+                if newline >= 0:
+                    if newline + 1 > MAX_FRAME:
+                        raise Blocked('acp_oversized')
+                    frame = bytes(self.buffer[:newline])
+                    del self.buffer[:newline + 1]
+                    message = json.loads(frame, object_pairs_hook=_unique_object,
+                                         parse_constant=_invalid_constant)
+                    if not isinstance(message, dict) or message.get('jsonrpc') != '2.0':
+                        raise Blocked('acp_malformed')
+                    return message
+                if len(self.buffer) >= MAX_FRAME:
+                    raise Blocked('acp_oversized')
+                if not select.select([self.output], [], [], self.remaining())[0]:
+                    raise Blocked('acp_timeout')
+                try:
+                    chunk = os.read(self.output, 65536)
+                except BlockingIOError:
+                    continue
+                if not chunk:
+                    raise Blocked('acp_incomplete')
+                self.buffer.extend(chunk)
+        except (OSError, ValueError, UnicodeError) as exc:
+            raise Blocked('acp_malformed') from exc
+
+
+def _authorization(authorized: Callable[[], bool]) -> None:
+    if not authorized():
+        raise Blocked('authorization_withdrawn')
+
+
+def _result(message: Json, request_id: int) -> Json:
+    if (type(message.get('id')) is not int or message['id'] != request_id
+            or 'method' in message or 'error' in message
+            or not isinstance(message.get('result'), dict)):
+        raise Blocked('acp_invalid_result')
+    return message['result']
+
+
+def _path(value: object, root: PurePosixPath) -> str | None:
+    if not isinstance(value, str) or not value or '\x00' in value:
+        return None
+    path = PurePosixPath(value)
+    if '..' in path.parts:
+        return None
+    if path.is_absolute():
+        try:
+            path = path.relative_to(root)
+        except ValueError:
+            return None
+    return str(path)
+
+
+def _read_target(call: Json, root: PurePosixPath) -> str | None:
+    if call.get('kind') != 'read':
+        return None
+    raw = call.get('rawInput')
+    locations = call.get('locations', [])
+    if (not isinstance(raw, dict) or not raw.keys() <= PATH_FIELDS
+            or not isinstance(locations, list)):
+        return None
+    paths = [_path(value, root) for key, value in raw.items() if key in PATH_FIELDS]
+    if not paths:
+        return None
+    for location in locations:
+        if not isinstance(location, dict) or 'path' not in location:
+            return None
+        paths.extend(_path(value, root) for key, value in location.items() if key in PATH_FIELDS)
+    return paths[0] if all(path == paths[0] for path in paths) else None
+
+
+def _merge_call(calls: dict[str, Json], update: Json) -> Json:
+    call_id = update.get('toolCallId')
+    if not isinstance(call_id, str) or not call_id:
+        raise Blocked('acp_malformed')
+    previous = calls.setdefault(call_id, {})
+    for field in ('kind', 'rawInput', 'locations'):
+        if field in update:
+            if field in previous and previous[field] != update[field]:
+                raise Blocked('acp_conflict')
+            previous[field] = update[field]
+    return previous
+
+
+def _permission(transport: _Transport, message: Json, params: Json, root: PurePosixPath,
+                package: Package, reads: list[str], authorized: Callable[[], bool],
+                calls: dict[str, Json]) -> None:
+    call = params.get('toolCall')
+    options = params.get('options')
+    if not isinstance(call, dict) or not isinstance(options, list):
+        raise Blocked('acp_malformed')
+    merged = _merge_call(calls, call)
+    target = _read_target(merged, root)
+    allow = target in package.files and target not in reads
+    decision = 'allow_once' if allow else 'reject_once'
+    ids = set()
+    choices = []
+    for option in options:
+        if (not isinstance(option, dict) or option.get('kind') not in
+                ('allow_once', 'allow_always', 'reject_once', 'reject_always')
+                or not isinstance(option.get('optionId'), str) or not option['optionId']
+                or option['optionId'] in ids):
+            raise Blocked('acp_invalid_permission')
+        ids.add(option['optionId'])
+        if option['kind'] == decision:
+            choices.append(option['optionId'])
+    if len(choices) != 1:
+        raise Blocked('acp_invalid_permission')
+    _authorization(authorized)
+    transport.send({'id': message['id'], 'result': {'outcome': {'outcome': 'selected',
+                                                                'optionId': choices[0]}}})
+    if allow:
+        reads.append(target)
+
+
+def _require_protocol_version(result: Json) -> None:
+    if type(result.get('protocolVersion')) is not int or result['protocolVersion'] != 1:
+        raise Blocked('acp_protocol_version')
+
+
+def _config_selection(options: object, model: str) -> set[str]:
+    if not isinstance(options, list):
+        raise Blocked('acp_mode_mismatch')
+    values = {'mode': ('default',), 'model': (model, model.removesuffix('-high')),
+              'thought_level': ('high',)}
+    ids = set()
+    fields = set()
+    for option in options:
+        if not isinstance(option, dict) or not isinstance(option.get('id'), str) or not option['id']:
+            raise Blocked('acp_mode_mismatch')
+        option_id = option['id']
+        category = option.get('category')
+        if 'category' in option and not isinstance(category, str):
+            raise Blocked('acp_model_mismatch')
+        roles = {key for key in (option_id, category) if key in values}
+        if len(roles) > 1:
+            raise Blocked('acp_model_mismatch')
+        if roles:
+            role = roles.pop()
+            if role in fields or option.get('currentValue') not in values[role]:
+                raise Blocked('acp_mode_mismatch' if role == 'mode' else 'acp_model_mismatch')
+            fields.add(role)
+        if option_id in ids:
+            raise Blocked('acp_mode_mismatch')
+        ids.add(option_id)
+    # ACP's default-mode check requires the literal option ID.
+    if 'mode' not in ids:
+        fields.discard('mode')
+    return fields
+
+
+def _session_selection(session: Json, model: str) -> set[str]:
+    fields = _config_selection(session.get('configOptions', []), model)
+    legacy_mode = 'modes' in session
+    if legacy_mode:
+        modes = session['modes']
+        if not isinstance(modes, dict) or modes.get('currentModeId') != 'default':
+            raise Blocked('acp_mode_mismatch')
+    if not ('mode' in fields or legacy_mode):
+        raise Blocked('acp_mode_mismatch')
+    return fields
+
+
+def run_turn(process: SessionProcess, destination: Destination, package: Package,
+             authorized: Callable[[], bool], mark_submitted: Callable[[], bool],
+             timeout_s: float = 300, *, heartbeat: Callable[[], bool] | None = None) -> Reply:
+    transport = _Transport(process, time.monotonic() + min(timeout_s, 300))
+    _authorization(authorized)
+    transport.send({'id': 1, 'method': 'initialize', 'params': {'protocolVersion': 1,
+                    'clientCapabilities': {}}})
+    _require_protocol_version(_result(transport.receive(), 1))
+    transport.send({'id': 2, 'method': 'session/new', 'params': {'cwd': str(process.root),
+                                                                'mcpServers': []}})
+    session = _result(transport.receive(), 2)
+    session_id = session.get('sessionId')
+    models = session.get('models')
+    if not isinstance(session_id, str) or not session_id:
+        raise Blocked('acp_invalid_session')
+    if not isinstance(models, dict) or models.get('currentModelId') != destination.model:
+        raise Blocked('acp_model_mismatch')
+    session_model = models['currentModelId']
+    selection = _session_selection(session, session_model)
+    try:
+        prompt = package.prompt.decode('utf-8')
+    except UnicodeError as exc:
+        raise Blocked('acp_malformed') from exc
+    _authorization(authorized)
+    if not mark_submitted():
+        raise Blocked('submission_failed')
+    _authorization(authorized)
+    transport.send({'id': 3, 'method': 'session/prompt', 'params': {'sessionId': session_id,
+                    'prompt': [{'type': 'text', 'text': prompt}]}})
+    chunks = []
+    size = 0
+    reads = []
+    calls: dict[str, Json] = {}
+    request_ids: set[int | str] = set()
+    while True:
+        message = transport.receive()
+        _authorization(heartbeat or authorized)
+        method = message.get('method')
+        if method is None:
+            if _result(message, 3).get('stopReason') != 'end_turn' or not ''.join(chunks).strip():
+                raise Blocked('acp_incomplete')
+            return Reply(''.join(chunks), session_model, 'end_turn', tuple(reads))
+        params = message.get('params')
+        if not isinstance(params, dict) or params.get('sessionId') != session_id:
+            raise Blocked('acp_invalid_session')
+        if 'id' in message:
+            if method == 'session/update':
+                raise Blocked('acp_malformed')
+            request_id = message['id']
+            if type(request_id) not in (str, int) or request_id in request_ids:
+                raise Blocked('acp_malformed')
+            request_ids.add(request_id)
+            if method == 'session/request_permission':
+                _permission(transport, message, params, PurePosixPath(process.root), package, reads, authorized, calls)
+            else:
+                transport.send({'id': message['id'], 'error': {'code': -32601, 'message': 'Unsupported method'}})
+            continue
+        if method != 'session/update' or not isinstance(params.get('update'), dict):
+            raise Blocked('acp_malformed')
+        update = params['update']
+        kind = update.get('sessionUpdate')
+        if kind == 'current_mode_update':
+            if update.get('currentModeId') != 'default':
+                raise Blocked('acp_mode_mismatch')
+        elif kind == 'config_option_update':
+            replacement = _config_selection(update.get('configOptions'), session_model)
+            if 'mode' not in replacement:
+                raise Blocked('acp_mode_mismatch')
+            if not selection <= replacement:
+                raise Blocked('acp_model_mismatch')
+            selection = replacement
+        elif kind == 'agent_message_chunk':
+            content = update.get('content')
+            if not isinstance(content, dict) or content.get('type') != 'text' or not isinstance(content.get('text'), str):
+                raise Blocked('acp_malformed')
+            chunk = content['text']
+            size += len(chunk.encode('utf-8'))
+            if size > MAX_REPLY:
+                raise Blocked('acp_oversized')
+            chunks.append(chunk)
+        elif kind in ('tool_call', 'tool_call_update'):
+            _merge_call(calls, update)

@@ -1,0 +1,603 @@
+import hashlib
+import json
+from io import BytesIO
+from pathlib import Path
+import socket
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from threading import Event, Thread
+import unittest
+from unittest.mock import Mock, patch
+
+from crossreview.mcp import serve
+from crossreview.service import Service
+from crossreview.state import Store
+from tests.fakes import Provider
+from tests.repos import make_repo, run
+
+
+class ProtocolTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = make_repo(Path(temp.name) / 'repo')
+        (root / 'file.txt').write_text('updated')
+        self.meta = {'workspaces': {str(root): {}}}
+        self.job = dict(kind='ordinary', purpose='check', origin='user',
+                        target_mode='working', base='HEAD', deliverable='review')
+        self.provider = Provider()
+        self.service = Service(Store(root.parent / 'private/state'), self.provider)
+        self.observation = dict(state='available', checked_at='2030-01-01T00:00:00+00:00',
+                                gemini=dict(five_hour=None, weekly=None))
+        self.service.read_quota = Mock(return_value=self.observation)
+        client, server = socket.socketpair()
+        client.settimeout(4)
+        self.stream = client.makefile('rwb', buffering=0)
+        client.close()
+        self.forms = []
+
+        def run():
+            with server, server.makefile('rwb') as stream:
+                self.exit = serve(stream, stream, self.service)
+
+        self.thread = Thread(target=run, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.close)
+
+    def close(self):
+        self.stream.close()
+        self.thread.join(4)
+        self.assertFalse(self.thread.is_alive())
+        self.assertEqual(self.exit, 0)
+
+    def send(self, **fields):
+        self.stream.write(json.dumps(dict(jsonrpc='2.0', **fields)).encode() + b'\n')
+
+    def read(self):
+        msg = json.loads(self.stream.readline())
+        self.assertEqual(msg['jsonrpc'], '2.0')
+        if msg.get('method') == 'elicitation/create':
+            self.forms.append(msg)
+        return msg
+
+    def init(self, forms=True):
+        self.send(id=0, method='initialize', params=dict(protocolVersion='2025-11-25',
+                  clientInfo=dict(name='test', version='1'),
+                  capabilities={'elicitation': {'form': {}}} if forms else {}))
+        self.instructions = self.read()['result']['instructions']
+        self.send(method='notifications/initialized')
+
+    def call(self, number, tool='review', **args):
+        self.send(id=number, method='tools/call', params=dict(name=tool,
+                  arguments=args or self.job, _meta={'x-codex-turn-metadata': self.meta}))
+
+    def answer(self, enabled=True):
+        form = self.read()
+        schema = form['params']['requestedSchema']
+        self.assertIs(schema['properties']['enable']['default'], False)
+        self.assertIn('test-account', form['params']['message'])
+        self.send(id=form['id'], result=dict(action='accept', content=dict(enable=enabled)))
+
+    def result(self, number):
+        msg = self.read()
+        self.assertEqual(msg['id'], number)
+        result = msg['result']
+        self.assertEqual(json.loads(result['content'][0]['text']), result['structuredContent'])
+        return result['structuredContent']
+
+    def quota_form(self, number, action='status'):
+        self.call(number, 'manage', action=action, refresh_quota=True)
+        form = self.read()
+        self.assertEqual(form.get('method'), 'elicitation/create', form)
+        params = form['params']
+        schema = params['requestedSchema']
+        self.assertEqual(schema['required'], ['refresh_quota'])
+        self.assertIs(schema['properties']['refresh_quota']['default'], False)
+        for word in ('Google', 'CLI', 'logs', 'cache', 'project', 'Codex'):
+            self.assertIn(word, params['message'])
+        return form['id']
+
+    def approve_quota(self, number, action='status'):
+        self.send(id=self.quota_form(number, action),
+                  result=dict(action='accept', content=dict(refresh_quota=True)))
+        return self.result(number)
+
+    def test_quota_local_by_default(self):
+        self.init()
+        for i, action in enumerate(('status', 'doctor'), 1):
+            self.call(i, 'manage', action=action)
+            self.assertEqual(self.result(i).get('quota'), dict(state='not_checked'))
+        self.service.read_quota.assert_not_called()
+
+    def test_quota_cache_visible_during_consent_and_after_decline(self):
+        self.init()
+        self.approve_quota(1)
+        form = self.quota_form(2)
+        cached = dict(self.observation, cached=True)
+        self.call(3, 'manage', action='doctor')
+        self.assertEqual(self.result(3)['quota'], cached)
+        self.send(id=form, result=dict(action='decline'))
+        self.assertEqual(self.result(2)['quota']['state'], 'unavailable')
+        self.call(4, 'manage', action='status')
+        self.assertEqual(self.result(4)['quota'], cached)
+        self.service.read_quota.assert_called_once()
+
+    def test_quota_cache_scope_and_expiry_despite_blocked_readiness(self):
+        self.init()
+        self.provider.status = type(self.provider.status)('google', None, None, None, None, ('blocked',))
+        original = self.meta
+        other = make_repo(Path(next(iter(original['workspaces']))).parent / 'other')
+        with patch('crossreview.service.monotonic', create=True, return_value=100) as now:
+            result = self.approve_quota(1, 'doctor')
+            self.assertEqual(result['reasons'], ['blocked'])
+            self.assertEqual(result['quota'], dict(self.observation, cached=False))
+            for meta in (dict(workspaces={str(other): {}}), dict(original, role='child'),
+                         dict(original, local_only=True)):
+                self.meta = meta
+                self.call(2, 'manage', action='status')
+                self.assertEqual(self.result(2)['quota']['state'], 'not_checked')
+            self.meta = original
+            now.return_value = 399
+            self.call(3, 'manage', action='status', refresh_quota=False)
+            self.assertEqual(self.result(3)['quota'], dict(self.observation, cached=True))
+            now.return_value = 400
+            self.call(4, 'manage', action='doctor')
+            self.assertEqual(self.result(4)['quota']['state'], 'not_checked')
+        self.service.read_quota.assert_called_once()
+        self.assertEqual(self.provider.prompt_count, 0)
+
+    def test_quota_replaced_workspace(self):
+        self.init()
+        self.approve_quota(1)
+        root = Path(next(iter(self.meta['workspaces'])))
+        root.rename(root.with_name('old'))
+        make_repo(root)
+        self.call(2, 'manage', action='status')
+        self.assertEqual(self.result(2)['quota']['state'], 'not_checked')
+
+    def test_quota_requires_separate_one_shot_answer(self):
+        self.init()
+        self.call(1, 'manage', action='enable')
+        self.answer()
+        self.assertNotIn('quota', self.result(1))
+        previous = self.quota_form(2)
+        accepted = dict(action='accept', content=dict(refresh_quota=True))
+        self.send(id=previous, result=accepted)
+        self.assertEqual(self.result(2)['quota']['state'], 'available')
+        for reply in (dict(action='decline'), dict(action='cancel'), dict(accepted, enable=True),
+                      *(dict(action='accept', content=value) for value in (
+                          dict(enable=True), dict(refresh_quota=False), dict(refresh_quota=1),
+                          dict(refresh_quota=True, enable=True)))):
+            current = self.quota_form(3)
+            self.send(id=previous, result=accepted)
+            self.send(id=current, result=reply)
+            self.assertEqual(self.result(3)['quota']['state'], 'unavailable')
+        current = self.quota_form(4)
+        self.send(id=current, error=dict(code=-1, message='error'))
+        self.assertEqual(self.result(4)['quota']['state'], 'unavailable')
+        current = self.quota_form(5)
+        self.send(method='notifications/cancelled', params=dict(requestId=5))
+        self.send(id=current, result=accepted)
+        self.assertEqual(self.result(5)['quota']['state'], 'unavailable')
+        self.call(6, 'manage', action='disable')
+        self.assertNotIn('quota', self.result(6))
+        self.service.read_quota.assert_called_once()
+
+    def test_quota_disconnect(self):
+        self.init()
+        self.quota_form(1)
+        self.close()
+        self.service.read_quota.assert_not_called()
+
+    def test_quota_restricted(self):
+        self.init()
+        for meta in (dict(self.meta, local_only=True), dict(self.meta, role='child'),
+                     dict(self.meta, noninteractive=True)):
+            self.meta = meta
+            self.call(1, 'manage', action='doctor', refresh_quota=True)
+            result = self.result(1)
+            self.assertEqual(result.get('state'), 'accessible')
+            self.assertEqual(result['quota']['state'], 'unavailable')
+        self.service.read_quota.assert_not_called()
+
+    def test_quota_no_forms(self):
+        self.init(forms=False)
+        self.call(1, 'manage', action='status', refresh_quota=True)
+        self.assertIn('grant', self.result(1))
+        self.service.read_quota.assert_not_called()
+
+    def test_quota_bad_arguments(self):
+        self.init()
+        for action, flag in (('enable', False), ('disable', True), ('doctor', 1),
+                             ('status', 'true'), ('status', None)):
+            self.call(1, 'manage', action=action, refresh_quota=flag)
+            self.assertEqual(self.result(1)['reason'], 'invalid_arguments')
+        self.service.read_quota.assert_not_called()
+
+    def test_quota_failed_refresh_preserves_diagnostics(self):
+        self.init()
+        self.approve_quota(1)
+        self.service.read_quota.side_effect = [dict(state='unavailable', reason='quota_invalid_output'),
+                                               RuntimeError('private')]
+        for i in (2, 3):
+            result = self.approve_quota(i, 'doctor')
+            self.assertEqual(result['state'], 'accessible')
+            self.assertEqual(result['quota']['state'], 'unavailable')
+            self.assertNotIn('private', json.dumps(result['quota']))
+
+    def test_quota_in_flight_cancellation_and_no_duplicate(self):
+        self.init()
+        started = Event()
+
+        def wait(cancel):
+            started.set()
+            cancel.wait(3)
+            return self.observation
+
+        self.service.read_quota.side_effect = wait
+        self.send(id=self.quota_form(1), result=dict(action='accept', content=dict(refresh_quota=True)))
+        self.assertTrue(started.wait(1))
+        self.call(2, 'manage', action='doctor', refresh_quota=True)
+        self.assertEqual(self.result(2)['quota']['state'], 'unavailable')
+        self.send(method='notifications/cancelled', params=dict(requestId=1))
+        self.assertEqual(self.result(1)['quota']['state'], 'unavailable')
+        self.call(3, 'manage', action='status')
+        self.assertEqual(self.result(3)['quota']['state'], 'not_checked')
+        self.service.read_quota.assert_called_once()
+
+    def test_vault_does_not_enroll(self):
+        self.init()
+        self.service.inspect = lambda: self.fail("provider discovery")
+        self.call(1, "vault", action="status")
+        self.assertFalse(self.result(1)["connected"])
+        self.assertEqual(self.forms, [])
+        self.assertEqual(self.provider.prompt_count, 0)
+
+    def vault_fixture(self):
+        root = self.service.store.path.parent.parent / 'vault'
+        root.mkdir()
+        run(root, 'init', '-q')
+        (root / 'shared').mkdir()
+        self.call(1, 'vault', action='status')
+        generation = int(float(self.result(1)['generation']))
+        self.call(2, 'vault', action='connect', generation=generation, path=str(root))
+        connected = self.result(2)
+        self.call(3, 'vault', action='adopt', generation=int(float(connected['generation'])),
+                  collection='shared', identity=connected['unadopted']['shared'], listing=True)
+        target = dict(generation=int(float(self.result(3)['generation'])), collection='shared', name='fact.md')
+        save = dict(target, action='save', expected='absent', evidence='Confirmed by owner',
+                    fields=dict(type='fact', title='Hours', description='Opening'), body='SyntheticSignal at dawn')
+        return root, target, save
+
+    def test_vault_filename_hint(self):
+        self.init()
+        root, target, save = self.vault_fixture()
+        before = {p.name: p.read_bytes() for p in (root / 'shared').iterdir()}
+        for number, (changes, hinted) in enumerate([
+            ({'name': 'synthetic-secret-stem'}, True),
+            ({'name': 'staging.MD'}, True),
+            ({'name': '../escape'}, False),
+            ({'name': 'unsafe/path'}, False),
+            ({'name': 'unsafe\\path'}, False),
+            ({'name': '.hidden'}, False),
+            ({'name': 'index'}, False),
+            ({'name': 'bad '}, False),
+            ({'name': 'bad', 'action': 'unknown'}, False),
+            ({'name': 'bad', 'generation': 'wrong'}, False),
+            ({'name': 'fact.md', 'fields': {}}, False),
+            ({'name': 'bad', 'fields': {}}, False),
+        ], 4):
+            with self.subTest(changes=changes):
+                self.call(number, 'vault', **dict(save, **changes))
+                message = self.read()
+                self.assertEqual(message['id'], number)
+                result = message['result']
+                self.assertIs(result['isError'], True)
+                data = result['structuredContent']
+                self.assertEqual(json.loads(result['content'][0]['text']), data)
+                self.assertEqual(data['reason'], 'invalid_arguments')
+                if hinted:
+                    self.assertIn('lowercase .md', data['hint'])
+                    self.assertIn('staging.md', data['hint'])
+                    self.assertNotIn('synthetic-secret-stem', json.dumps(result))
+                else:
+                    self.assertEqual(data, {'reason': 'invalid_arguments'})
+        self.assertEqual({p.name: p.read_bytes() for p in (root / 'shared').iterdir()}, before)
+
+    def test_vault_minimal_create_and_revision(self):
+        self.init()
+        self.service.inspect = Mock(side_effect=AssertionError('provider discovery'))
+        root = self.service.store.path.parent.parent / 'vault'
+        root.mkdir()
+        run(root, 'init', '-q')
+        self.call(1, 'vault', action='status')
+        self.call(2, 'vault', action='connect', generation=self.result(1)['generation'], path=str(root))
+        connected = self.result(2)
+        self.call(3, 'vault', action='search', query='Hours')
+        found = self.result(3)
+        self.assertEqual(found['matches'], [])
+        self.assertFalse(found['incomplete'])
+        self.assertEqual(found['generation'], connected['generation'])
+        self.call(4, 'vault', action='save', generation=found['generation'], collection='current',
+                  name='fact.md', expected='absent', evidence='Confirmed by owner',
+                  fields=dict(type='fact', title='Hours', description='Opening'), body='SyntheticSignal at dawn')
+        created = self.result(4)
+        self.assertEqual(created['outcome'], 'created')
+        self.assertEqual(created['path'], 'projects/repo/fact.md')
+        self.assertEqual(created['digest'], hashlib.sha256((root / created['path']).read_bytes()).hexdigest())
+        self.call(5, 'vault', action='search', query='Hours')
+        found = self.result(5)
+        self.assertEqual(found['generation'], created['generation'])
+        self.assertGreater(found['generation'], connected['generation'])
+        match, = found['matches']
+        target = dict(collection=match['collection'], name=match['name'], generation=found['generation'])
+        self.call(6, 'vault', action='read', **target)
+        current = self.result(6)
+        self.call(7, 'vault', action='save', collection=current['collection'], name=current['name'],
+                  generation=current['generation'], expected=current['digest'], fields={},
+                  edit=dict(old='at dawn', new='at noon'))
+        revised = self.result(7)
+        self.assertEqual(revised['outcome'], 'updated')
+        self.assertEqual(revised['path'], created['path'])
+        self.assertNotEqual(revised['digest'], created['digest'])
+        raw = (root / revised['path']).read_bytes()
+        self.assertEqual(revised['digest'], hashlib.sha256(raw).hexdigest())
+        self.assertIn(b'SyntheticSignal at noon', raw)
+        self.assertIn(b'fact.md', (root / 'projects/repo/index.md').read_bytes())
+        for result in (created, revised):
+            self.assertIn(result['listing'], ('current', 'repaired'))
+        self.assertEqual(self.forms, [])
+        self.assertEqual(self.provider.prompt_count, 0)
+        self.service.inspect.assert_not_called()
+        with self.service.store.transaction() as con:
+            self.assertEqual(con.execute('SELECT COUNT(*) FROM decisions').fetchone()[0], 0)
+            self.assertEqual(con.execute('SELECT COUNT(*) FROM receipts').fetchone()[0], 0)
+
+    def test_vault_read_save_retire_and_hint(self):
+        self.init()
+        self.assertIn('vault_connected=false', self.instructions)
+        root, target, save = self.vault_fixture()
+        self.call(4, 'vault', **save)
+        saved = self.result(4)
+        self.assertEqual(saved['outcome'], 'created')
+        self.call(5, 'vault', action='read', **target)
+        self.assertIn('SyntheticSignal', self.result(5)['body'])
+        self.call(6, 'vault', action='retire', expected=saved['digest'], **target)
+        self.assertEqual(self.result(6)['outcome'], 'retired')
+        reader = BytesIO(b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}\n')
+        writer = BytesIO()
+        serve(reader, writer, self.service)
+        instructions = json.loads(writer.getvalue())['result']['instructions']
+        self.assertIn('vault_connected=true', instructions)
+        self.assertNotIn(str(root), instructions)
+        self.assertNotIn('SyntheticSignal', instructions)
+        self.assertIn('vault_connected=false', self.instructions)
+
+    def test_vault_metadata_and_payload(self):
+        self.init()
+        root = self.service.store.path.parent.parent
+        self.meta = {'workspaces': {str(root): {}}}
+        self.call(1, 'vault', action='status')
+        self.assertFalse(self.result(1)['connected'])
+        self.call(2, 'vault', action='status', generation=0)
+        self.assertEqual(self.result(2)['reason'], 'invalid_arguments')
+        self.meta['role'] = 'child'
+        self.call(3, 'vault', action='status')
+        self.assertEqual(self.result(3)['reason'], 'child_controller')
+        self.meta['role'] = 'forged'
+        self.call(4, 'vault', action='status')
+        self.assertEqual(self.result(4)['reason'], 'ambiguous_workspace')
+        self.assertFalse(self.forms)
+
+    def test_vault_multiple_workspaces(self):
+        self.init()
+        self.meta['workspaces']['/second'] = {}
+        self.call(1, 'vault', action='status')
+        self.assertEqual(self.result(1)['reason'], 'ambiguous_workspace')
+        self.assertFalse(self.forms)
+
+    def test_vault_cancel_queued_save(self):
+        self.init()
+        root, _, save = self.vault_fixture()
+        lock = str(self.service.store.path) + '.vault.lock'
+        script = ('import fcntl, sys; f = open(sys.argv[1], "r+b"); '
+                  'fcntl.flock(f, fcntl.LOCK_EX); print("locked", flush=True); sys.stdin.read()')
+        with subprocess.Popen([sys.executable, '-B', '-c', script, lock], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE) as holder:
+            try:
+                self.assertEqual(holder.stdout.readline(), b'locked\n')
+                self.call(4, 'vault', **save)
+                self.send(id=5, method='ping')
+                self.assertEqual(self.read()['id'], 5)
+                self.send(method='notifications/cancelled', params=dict(requestId=4))
+                self.assertEqual(self.result(4)['reason'], 'cancelled')
+                self.assertFalse((root / 'shared/fact.md').exists())
+            finally:
+                holder.stdin.close()
+
+    def test_vault_locked_startup_and_broken_catalog(self):
+        lock = Path(str(self.service.store.path) + '.vault.lock')
+        lock.touch(mode=0o600)
+        script = ('import fcntl, sys; f = open(sys.argv[1], "r+b"); '
+                  'fcntl.flock(f, fcntl.LOCK_EX); print("locked", flush=True); sys.stdin.read()')
+        with subprocess.Popen([sys.executable, '-B', '-c', script, str(lock)], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE) as holder:
+            try:
+                self.assertEqual(holder.stdout.readline(), b'locked\n')
+                self.init()
+                self.assertIn('vault_connected=false', self.instructions)
+            finally:
+                holder.stdin.close()
+        lock.chmod(0o644)
+        self.call(1, 'vault', action='status')
+        self.assertEqual(self.result(1)['reason'], 'state_unreadable')
+        self.call(2)
+        self.answer()
+        self.assertEqual(self.result(2)['state'], 'complete')
+
+    def test_stdio_consent(self):
+        self.init()
+        self.send(id=1, method='tools/list')
+        tool_names = {tool['name'] for tool in self.read()['result']['tools']}
+        self.assertEqual(tool_names, {"review", "delegate", "manage", "vault"})
+        self.call(2)
+        self.send(id=self.read()['id'], result=dict(action='decline'))
+        self.assertEqual(self.result(2)['route'], 'native')
+        self.call(3)
+        self.assertEqual(self.result(3)['state'], 'pending')
+        forms_after_decline_and_repeat = len(self.forms)
+        self.assertEqual(forms_after_decline_and_repeat, 1)
+        provider = self.provider
+        self.assertEqual(provider.prompt_count, 0)
+        self.call(4, 'manage', action='enable')
+        self.answer()
+        self.assertEqual(self.result(4)['grant'], 'enabled')
+        self.provider.status = None
+        self.service.inspect = lambda: self.fail('unexpected sign-in')
+        self.call(5, 'manage', action='disable')
+        self.assertEqual(self.result(5)['grant'], 'disabled')
+
+    def test_false_and_forgery(self):
+        self.init()
+        self.call(1, 'manage', action='enable', accepted=True)
+        self.assertTrue(self.read()['result']['isError'])
+        self.call(2)
+        self.answer(False)
+        self.assertNotEqual(self.result(2)['state'], 'complete')
+        self.assertEqual(self.provider.prompt_count, 0)
+
+    def test_metadata(self):
+        self.init()
+        for i, meta in enumerate(({}, {'workspaces': {'/a': {}, '/b': {}}},
+                                  dict(self.meta, local_only=True), dict(self.meta, role='child')), 1):
+            self.meta = json.dumps(meta)
+            self.call(i)
+            self.assertTrue(self.read()['result']['isError'])
+        self.assertFalse(self.forms)
+
+    def assert_fallback_once(self, reason):
+        result = self.result(1)
+        self.assertEqual(result['consent'], reason)
+        self.assertEqual((result['state'], result['route']), ('fallback', 'native'))
+        self.call(2)
+        repeat = self.result(2)
+        self.assertEqual((repeat['state'], repeat['receipt_id']), ('pending', result['receipt_id']))
+        self.assertEqual(self.provider.prompt_count, 0)
+
+    def test_form_cancel_remains_pending(self):
+        self.init()
+        self.call(1)
+        self.send(id=self.read()['id'], result=dict(action='cancel'))
+        self.assertEqual(self.result(1)['state'], 'pending')
+        self.assertEqual(self.provider.prompt_count, 0)
+
+    def test_unsupported_external_only(self):
+        self.init(False)
+        self.call(1, **dict(self.job, external_only=True))
+        self.assertEqual(self.result(1)['state'], 'unavailable')
+        self.assertEqual(self.provider.prompt_count, 0)
+
+    def test_unsupported(self):
+        self.init(False)
+        self.call(1)
+        self.assert_fallback_once('unsupported')
+
+    def test_noninteractive(self):
+        self.init()
+        self.meta.update(interactive=False)
+        self.call(1)
+        self.assert_fallback_once('noninteractive')
+
+    def test_timeout(self):
+        self.init()
+        with patch('crossreview.mcp.FORM_TIMEOUT', 0.1):
+            self.call(1)
+            self.read()
+            self.assert_fallback_once('timeout')
+
+    def test_wrong_id_and_cancel(self):
+        self.init()
+        self.call(1)
+        form = self.read()
+        self.send(id=form['id'] + 'X', result=dict(action='accept', content=dict(enable=True)))
+        self.send(method='notifications/cancelled', params=dict(requestId=1))
+        self.assertEqual(self.result(1)['state'], 'pending')
+        self.assertEqual(self.provider.prompt_count, 0)
+
+    def test_disconnect(self):
+        self.init()
+        self.call(1)
+        self.assertIn('params', self.read())
+        self.close()
+        self.assertEqual(self.provider.prompt_count, 0)
+
+    def test_negative(self):
+        self.init()
+        self.call(1)
+        self.answer()
+        result = self.read()['result']
+        self.assertFalse(result['isError'])
+        self.assertEqual(result['structuredContent']['decision'], 'open')
+
+    def test_delegate(self):
+        self.init()
+        self.provider.text = json.dumps(dict(kind='delegate', text='Draft text',
+                                             sources=['file.txt'], limitations=[]))
+        self.meta = json.dumps(self.meta)
+        self.call(1, 'delegate', **dict(self.job, kind='delegate', deliverable='draft'))
+        self.answer()
+        self.assertEqual(self.result(1)['text'], 'Draft text')
+
+    def test_cancel_provider(self):
+        self.init()
+        self.provider.silent = True
+        self.call(1)
+        self.answer()
+        self.assertTrue(self.provider.started.wait(3))
+        self.call(2, 'manage', action='doctor')
+        self.assertIn('isolation', self.result(2))
+        self.send(method='notifications/cancelled', params=dict(requestId=1))
+        self.assertEqual(self.result(1)['state'], 'pending')
+        self.assertTrue(self.provider.terminated)
+
+    def test_bad_frames(self):
+        self.send(id=1, method='initialize', params=dict(protocolVersion='unknown'))
+        self.assertIn('error', self.read())
+        self.init()
+        self.send(id=True, method='tools/list')
+        self.assertIn('error', self.read())
+        self.stream.write(b'{"jsonrpc":"2.0","id":1,"id":2,"method":"tools/list"}\n')
+        self.assertIn('error', self.read())
+
+    def test_oversize(self):
+        self.init()
+        with patch('crossreview.mcp.MAX_FRAME', 1024):
+            self.send(id=1, method='ping')
+            self.read()
+            self.send(id=2, method='ping', params=dict(extra='x' * 1024))
+            self.assertIn('error', self.read())
+
+    def test_forged_boolean(self):
+        self.init()
+        self.call(1)
+        self.answer(1)
+        self.assertEqual(self.result(1)['consent'], 'invalid_response')
+        self.assertEqual(self.provider.prompt_count, 0)
+
+
+class EntryTests(unittest.TestCase):
+    def test_external_state(self):
+        with TemporaryDirectory() as temp:
+            def start(home):
+                return subprocess.run([sys.executable, '-B', '-m', 'crossreview'],
+                                      cwd=Path(__file__).resolve().parents[1] / 'plugin',
+                                      input=b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n',
+                                      env={'HOME': str(home)}, capture_output=True, timeout=4)
+
+            result = start(temp)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(json.loads(result.stdout)['result'], {})
+            root = make_repo(Path(temp) / 'repo')
+            self.assertEqual(start(root).returncode, 1)
+            self.assertFalse((root / '.local').exists())
