@@ -14,7 +14,7 @@ import threading
 from typing import BinaryIO
 
 from .contracts import Blocked
-from .provider import MODEL, Destination, inspect_provider, require_ready, settings
+from .provider import MODEL, Destination, inspect_provider, installed_header, require_ready, settings
 from .screen import Package, materialize
 
 
@@ -104,22 +104,24 @@ def _staging():
                     path.chmod(0o700)
 
 
+_BWRAP = '/usr/bin/bwrap'
+
+
 def confinement_status() -> str:
     """Anonymous diagnostic, with no source, account, network or retained stderr."""
-    executable = shutil.which('bwrap')
-    if executable is None:
-        return 'bubblewrap_unavailable'
-    with _staging() as root:
-        (root / 'project').mkdir()
-        try:
-            session = _start(_command(executable, root, Path('/usr/bin/true'), []), root)
+    try:
+        if shutil.which('bwrap') != _BWRAP or not installed_header(Path(_BWRAP)).startswith(b'\x7fELF'):
+            return 'bubblewrap_unavailable'
+        with _staging() as root:
+            (root / 'project').mkdir()
+            session = _start(_command(_BWRAP, root, Path('/usr/bin/true'), []), root)
             try:
                 result = session.process.wait(timeout=3)
                 return 'ready' if result == 0 else 'namespace_unavailable'
             finally:
                 session.shutdown()
-        except (Blocked, subprocess.TimeoutExpired, OSError):
-            return 'namespace_unavailable'
+    except (Blocked, subprocess.TimeoutExpired, OSError, RuntimeError, ValueError):
+        return 'namespace_unavailable'
 
 
 @contextmanager
@@ -130,7 +132,7 @@ def _confined(package: Package, binary: Path, args: list[str], authorized: Calla
         raise Blocked(status)
     with _staging() as root:
         materialize(package, root / 'project')
-        command = _command(shutil.which('bwrap'), root, binary, args, readonly_mounts)
+        command = _command(_BWRAP, root, binary, args, readonly_mounts)
         if not authorized():
             raise Blocked('authorization_withdrawn')
         session = _start(command, root)

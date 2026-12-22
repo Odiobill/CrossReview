@@ -26,9 +26,16 @@ if mode == 'malformed':
 result = {'protocolVersion': {'protocol': True, 'protocol_float': 1.0}.get(mode, 1), 'agentInfo': {'name': 'Antigravity ACP Server', 'version': '1.5.30'}}
 if mode == 'identity':
     result['agentInfo']['name'] = 'SECRET'
+if mode == 'digits':
+    result['agentInfo']['version'] = '１.5.30'
+if mode == 'length':
+    result['agentInfo']['version'] = '123456.5.30'
 if mode == 'version':
     result['agentInfo']['version'] = 'SECRET'
 print(json.dumps({'jsonrpc': '2.0', 'id': 9 if mode == 'initialize_id' else 1, 'result': result}), flush=True)
+if mode == 'doctor':
+    assert not sys.stdin.read(), 'unexpected additional request'
+    sys.exit()
 second = json.loads(input())
 assert second == {'jsonrpc': '2.0', 'id': 2, 'method': 'session/new', 'params': {'cwd': '/project', 'mcpServers': []}}
 reply = {'jsonrpc': '2.0', 'id': 9 if mode == 'session_id' else 2}
@@ -45,7 +52,7 @@ assert not sys.stdin.read(), 'unexpected additional request'
             yield SimpleNamespace(stdin=child.stdin, stdout=child.stdout, root=Path('/project'))
         finally:
             child.stdin.close()
-            if mode in ('good', 'success', 'session_id', 'wrong_error'):
+            if mode in ('doctor', 'good', 'success', 'session_id', 'wrong_error'):
                 assert child.wait(timeout=2) == 0
             else:
                 child.kill()
@@ -56,7 +63,7 @@ class PreflightTests(unittest.TestCase):
     def test_synthetic_peers(self):
         for mode in ('good', 'success', 'session_id', 'initialize_id', 'protocol', 'protocol_float',
                      'identity', 'version', 'malformed', 'wrong_error', 'timeout'):
-            with self.subTest(mode=mode), patch('tools.provider_preflight._confined',
+            with self.subTest(mode=mode), patch('crossreview.isolation._confined',
                                                 side_effect=lambda *args: peer(mode)) as launch:
                 result = preflight(Path(sys.executable), timeout_s=0.25)
                 self.assertEqual(result['anonymous_handshake'], 'passed' if mode == 'good' else 'failed')
@@ -73,7 +80,7 @@ class PreflightTests(unittest.TestCase):
                 yield child
             raise subprocess.TimeoutExpired(['/private/SECRET'], 2)
 
-        with patch('tools.provider_preflight._confined', side_effect=timed_out):
+        with patch('crossreview.isolation._confined', side_effect=timed_out):
             result = preflight(Path(sys.executable))
         self.assertEqual(result['anonymous_handshake'], 'failed')
         self.assertEqual(result['reason'], 'preflight_failed')
@@ -81,7 +88,7 @@ class PreflightTests(unittest.TestCase):
         self.assertNotIn('SECRET', json.dumps(result))
 
     def test_missing_prerequisites(self):
-        with patch('tools.provider_preflight._confined', side_effect=Blocked('bubblewrap_unavailable')) as launch:
+        with patch('crossreview.isolation._confined', side_effect=Blocked('bubblewrap_unavailable')) as launch:
             self.assertEqual(preflight(Path('relative'))['anonymous_handshake'], 'failed')
             launch.assert_not_called()
             self.assertEqual(preflight(Path(sys.executable))['anonymous_handshake'], 'failed')

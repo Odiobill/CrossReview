@@ -4,18 +4,14 @@ import argparse
 import json
 import os
 from pathlib import Path
-import re
 import sys
 import subprocess
-import time
 
 if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'plugin'))
 
-from crossreview.acp import _Transport, _require_protocol_version, _result
+from crossreview.acp import _anonymous
 from crossreview.contracts import Blocked
-from crossreview.isolation import _confined, _provider_arguments
-from crossreview.screen import Package, _hash, _json
 
 
 def preflight(binary: Path, timeout_s: float = 10) -> dict:
@@ -29,23 +25,9 @@ def preflight(binary: Path, timeout_s: float = 10) -> dict:
         with binary.open('rb') as stream:
             if stream.read(4) != b'\x7fELF':
                 raise Blocked('native_binary_required')
-        manifest, diff, prompt = {'files': {}, 'excluded': {}}, _hash(b''), b''
-        digest = _hash(_json({'prompt': _hash(prompt), 'manifest': manifest, 'diff': diff}))
-        package = Package(prompt, {}, digest, diff, manifest)
-        with _confined(package, binary, _provider_arguments(), lambda: True) as child:
-            transport = _Transport(child, time.monotonic() + min(timeout_s, 10))
-            transport.send({'id': 1, 'method': 'initialize', 'params': {'protocolVersion': 1,
-                            'clientCapabilities': {}}})
-            result = _result(transport.receive(), 1)
-            _require_protocol_version(result)
-            info = result.get('agentInfo')
-            if not isinstance(info, dict) or info.get('name') != 'Antigravity ACP Server':
-                raise Blocked('agent_identity_unverified')
-            version = info.get('version')
-            if not isinstance(version, str) or not re.fullmatch(r'\d{1,5}\.\d{1,5}\.\d{1,5}(?:-\d{1,5})?', version, re.ASCII):
-                raise Blocked('version_unverified')
+        with _anonymous(binary, timeout_s) as (transport, root, version):
             report['cli_version'] = version
-            transport.send({'id': 2, 'method': 'session/new', 'params': {'cwd': str(child.root),
+            transport.send({'id': 2, 'method': 'session/new', 'params': {'cwd': str(root),
                                                                         'mcpServers': []}})
             response = transport.receive()
             error = response.get('error')

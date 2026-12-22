@@ -1,17 +1,21 @@
 """Perform one bounded ACP review through a confined stdio session."""
 
 from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import dataclass
 import json
 import os
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
+import re
 import select
+import subprocess
 import time
 
+from . import isolation
 from .contracts import Blocked, Json
 from .isolation import SessionProcess
-from .provider import Destination
-from .screen import Package
+from .provider import Destination, diagnostic_binary
+from .screen import Package, _hash, _json
 
 MAX_FRAME = 40 * 1024 * 1024
 MAX_REPLY = 1024 * 1024
@@ -191,6 +195,46 @@ def _permission(transport: _Transport, message: Json, params: Json, root: PurePo
 def _require_protocol_version(result: Json) -> None:
     if type(result.get('protocolVersion')) is not int or result['protocolVersion'] != 1:
         raise Blocked('acp_protocol_version')
+
+
+@contextmanager
+def _anonymous(binary: Path, timeout_s: float):
+    """Initialize an empty, offline ACP view shared with operator preflight."""
+    deadline = time.monotonic() + min(timeout_s, 10)
+    manifest, diff, prompt = {'files': {}, 'excluded': {}}, _hash(b''), b''
+    digest = _hash(_json({'prompt': _hash(prompt), 'manifest': manifest, 'diff': diff}))
+    package = Package(prompt, {}, digest, diff, manifest)
+    with isolation._confined(package, binary, isolation._provider_arguments(), lambda: True) as child:
+        transport = _Transport(child, deadline)
+        transport.send({'id': 1, 'method': 'initialize', 'params': {'protocolVersion': 1,
+                        'clientCapabilities': {}}})
+        result = _result(transport.receive(), 1)
+        _require_protocol_version(result)
+        info = result.get('agentInfo')
+        if not isinstance(info, dict) or info.get('name') != 'Antigravity ACP Server':
+            raise Blocked('agent_identity_unverified')
+        version = info.get('version')
+        if not isinstance(version, str) or not re.fullmatch(r'\d{1,5}\.\d{1,5}\.\d{1,5}(?:-\d{1,5})?', version, re.ASCII):
+            raise Blocked('version_unverified')
+        transport.remaining()
+        yield transport, child.root, version
+
+
+def doctor_version(cli: str | None, confinement: str) -> tuple[str | None, Json]:
+    if not cli:
+        return None, dict(state='unavailable', reason='provider_unavailable')
+    if confinement != 'ready':
+        return None, dict(state='unavailable', reason=confinement)
+    try:
+        binary = diagnostic_binary(cli)
+        if binary is None:
+            return None, dict(state='unsupported', reason='untrusted_installation')
+        with _anonymous(binary, 2) as (_, _, version):
+            return version, dict(state='verified')
+    except Blocked as error:
+        return None, dict(state='failed', reason=error.code)
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+        return None, dict(state='failed', reason='version_check_failed')
 
 
 def _config_selection(options: object, model: str) -> set[str]:

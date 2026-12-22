@@ -2,13 +2,43 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+import os
+from pathlib import Path
 import re
 import shutil
 
 from .contracts import Blocked, Json
+from .quota import _in_repository
 
 PROVIDER = 'antigravity'
 MODEL = 'gemini-4-neon-high'
+
+
+_SYSTEM_CLI = Path('/usr/bin/agy')
+_NATIVE_CLI = Path('/usr/lib/antigravity-cli/agy')
+_WRAPPER = b'#!/bin/sh\nexport AGY_CLI_DISABLE_AUTO_UPDATE=1\nexec /usr/lib/antigravity-cli/agy "$@"\n'
+
+
+def installed_header(path: Path) -> bytes:
+    """Read only a bounded prefix at an allowlisted, unaliased install path."""
+    if (not path.is_absolute() or path.resolve(strict=True) != path
+            or not path.is_file() or not os.access(path, os.X_OK)
+            or path.stat().st_nlink != 1 or _in_repository(path.parent)):
+        return b''
+    with path.open('rb') as stream:
+        return stream.read(len(_WRAPPER) + 1)
+
+
+def diagnostic_binary(cli: str) -> Path | None:
+    """Only recognize the exact packaged shim. Never launch the shim itself."""
+    path = Path(cli)
+    if path not in (_SYSTEM_CLI, _NATIVE_CLI, Path('/usr/local/bin/agy'), Path.home() / '.local/bin/agy'):
+        return None
+    header = installed_header(path)
+    if path == _SYSTEM_CLI and header == _WRAPPER:
+        path = _NATIVE_CLI
+        header = installed_header(path)
+    return path if header.startswith(b'\x7fELF') else None
 
 
 @dataclass(frozen=True)

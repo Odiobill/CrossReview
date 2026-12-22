@@ -8,7 +8,7 @@ import shutil
 from threading import Event, Lock, Thread
 from time import monotonic
 
-from .acp import run_turn
+from .acp import doctor_version, run_turn
 from .contracts import Assignment, Blocked, Host, Json, Outcome, REVIEW_KINDS
 from .isolation import confinement_status, sandbox
 from .provider import Destination, MODEL, PROVIDER, ProviderStatus, inspect_provider, require_ready
@@ -71,6 +71,7 @@ class Service:
         self._quota_refresh_lock = Lock()
         self._quota_cache_lock = Lock()
         self._quota_cache = None
+        self._production = provider is None
         self.inspect = provider.inspect_provider if provider else inspect_provider
         self.sandbox = provider.sandbox if provider else sandbox
         self.turn = provider.run_turn if provider else run_turn
@@ -176,6 +177,13 @@ class Service:
                           plugin_manifest=(root / '.codex-plugin/plugin.json').is_file(),
                           mcp_config=(root / '.mcp.json').is_file(), host_registration='unverified',
                           provider_isolation='unverified')
+            if self._production:
+                version, check = doctor_version(result['cli'], result['isolation'])
+                result.update(version=version, version_check=check)
+                if version:
+                    result['reasons'] = tuple(r for r in status.reasons if r != 'version_unverified')
+            else:
+                result['version_check'] = dict(state='verified' if status.version else 'unavailable')
         if action in ('status', 'doctor'):
             result['quota'] = self._quota(host, repo, refresh_quota, ask_quota, cancel or Event())
         return result
