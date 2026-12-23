@@ -72,6 +72,10 @@ class PreflightTests(unittest.TestCase):
                 self.assertEqual(launch.call_args.args[0], Path(sys.executable).resolve())
                 if mode == 'good':
                     self.assertEqual(result['cli_version'], '1.5.30')
+                    self.assertNotIn('isolated_sign_in', result['unresolved'])
+                    self.assertTrue({'signed_in_native_review', 'session_configuration',
+                                     'tool_permissions', 'runtime_model', 'effective_credit_policy'}
+                                    <= set(result['unresolved']))
 
     def test_teardown_timeout_sanitized(self):
         @contextmanager

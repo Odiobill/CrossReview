@@ -17,7 +17,8 @@ from crossreview.contracts import Blocked
 def preflight(binary: Path, timeout_s: float = 10) -> dict:
     report = {'cli_version': None, 'anonymous_handshake': 'failed', 'release_blocked': True,
               'unresolved': ['stable_account_identity', 'effective_credit_policy',
-                             'runtime_model', 'isolated_sign_in']}
+                             'runtime_model', 'signed_in_native_review',
+                             'session_configuration', 'tool_permissions']}
     try:
         if not binary.is_absolute() or not binary.is_file() or not os.access(binary, os.X_OK):
             raise Blocked('binary_unavailable')

@@ -3,7 +3,11 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import select
 import shutil
+import signal
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -61,6 +65,8 @@ print(json.dumps([[str(Path(sys.argv[0]).resolve()), *sys.argv[1:]], os.getcwd()
         with (patch.object(isolation, 'confinement_status', return_value='namespace_unavailable'),
               self.peer(code) as provider, provider.launch(root, self.dest, lambda: True) as child):
             argv, cwd, pwd, marker, disable, history, ignored = json.loads(child.stdout.readline())
+            self.assertTrue(select.select([child.stdout], [], [], 3)[0])
+            self.assertEqual(child.stdout.read(), b'')
             self.assertEqual(child.root, root)
             self.assertEqual((cwd, pwd), (str(root), str(root)))
             self.assertEqual(argv[:2], [str(self.cli), '--settings'])
@@ -70,6 +76,57 @@ print(json.dumps([[str(Path(sys.argv[0]).resolve()), *sys.argv[1:]], os.getcwd()
                              ('synthetic', '1', 'synthetic private data', 'local only'))
         self.assertEqual((self.profile / 'cache').read_text(), 'updated')
         self.assertEqual(os.environ['AGY_CLI_DISABLE_AUTO_UPDATE'], '0')
+
+    def test_native_cli_exit_is_observable_before_shutdown(self):
+        with (self.peer('raise SystemExit(7)') as provider,
+              provider.launch(self.home, self.dest, lambda: True) as child):
+            fd = os.pidfd_open(child.process.pid)
+            self.addCleanup(os.close, fd)
+            self.assertTrue(select.select([fd], [], [], 2)[0], 'session still running after CLI exit')
+            self.assertEqual(child.exit_status, 7)
+
+    def test_controller_death_stops_nonreading_cli_and_descendant(self):
+        self.cli.write_text("""#!/usr/bin/python3 -I
+import os, signal, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+child = os.fork()
+if child:
+    print(os.getpid(), child, flush=True)
+time.sleep(30)
+""")
+        controller = """
+from pathlib import Path
+import signal
+from crossreview import acp, isolation
+from crossreview.provider import personal_destination
+cli = Path.home() / '.local/bin/agy'
+isolation.diagnostic_binary = lambda _: cli
+provider = acp.PersonalProvider(isolation._PersonalRuntime(cli))
+with provider.launch(Path.home(), personal_destination(), lambda: True) as session:
+    print(session.stdout.readline().decode(), flush=True)
+    signal.pause()
+"""
+        with subprocess.Popen([sys.executable, '-B', '-c', controller], stdout=subprocess.PIPE) as owner:
+            fds = []
+            try:
+                self.assertTrue(select.select([owner.stdout], [], [], 5)[0])
+                pids = list(map(int, owner.stdout.readline().split()))
+                self.assertEqual(len(pids), 2)
+                self.assertEqual(os.getpgid(pids[1]), pids[0])
+                for pid in pids:
+                    fds.append(os.pidfd_open(pid))
+                owner.kill()
+                owner.wait(timeout=2)
+                for fd, name in zip(fds, ('CLI', 'descendant')):
+                    self.assertTrue(select.select([fd], [], [], 3)[0], f'{name} survived controller death')
+            finally:
+                owner.kill()
+                for fd in fds:
+                    try:
+                        signal.pidfd_send_signal(fd, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    os.close(fd)
 
     def test_untrusted_or_changed_binary_blocks_launch(self):
         self.assertIn('personal_runtime_unvalidated', acp.PersonalProvider().inspect_provider().reasons)

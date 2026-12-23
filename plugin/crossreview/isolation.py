@@ -7,12 +7,14 @@ import json
 import os
 from pathlib import Path
 import shutil
-import signal
+import socket
 import subprocess
+import sys
 import threading
 from typing import BinaryIO
 
 from .contracts import Blocked
+from .native_guard import terminate_group
 from .provider import MODEL, diagnostic_binary, installed_header, settings
 
 
@@ -52,44 +54,48 @@ class SessionProcess:
     stdin: BinaryIO
     stdout: BinaryIO
     _drain: threading.Thread
+    _control: socket.socket | None
 
     @property
     def exit_status(self) -> int | None:
         return self.process.poll()
 
     def shutdown(self) -> None:
-        _terminate(self.process)
+        _stop(self.process, self._control)
         self.stdin.close()
         self.stdout.close()
         self._drain.join(timeout=1)
 
 
-def _terminate(process: subprocess.Popen) -> None:
-    # Kill the group even if its original leader has already exited.
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(process.pid, sig)
-        except ProcessLookupError:
-            break
-        if sig == signal.SIGTERM:
-            try:
-                process.wait(timeout=0.5)
-            except subprocess.TimeoutExpired:
-                pass
-    process.wait(timeout=2)
+def _stop(process: subprocess.Popen, control: socket.socket | None) -> None:
+    if control is None:
+        terminate_group(process)
+    else:
+        control.close()
+        process.wait(timeout=3)
 
 
 def _start(command: list[str], root: Path, *, binary_fd: int | None = None) -> SessionProcess:
     native = binary_fd is not None
     env = dict(os.environ, AGY_CLI_DISABLE_AUTO_UPDATE='1', PWD=str(root)) if native else {}
     failure = 'provider_startup_failed' if native else 'confinement_startup_failed'
+    control = None
     try:
-        process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE, start_new_session=True, env=env,
-                                   cwd=root if native else None,
-                                   executable=f'/proc/self/fd/{binary_fd}' if native else None,
-                                   pass_fds=(binary_fd,) if native else ())
+        if native:
+            control, guard = socket.socketpair()
+            command = [sys.executable, '-ISB', str(Path(__file__).with_name('native_guard.py')),
+                       str(guard.fileno()), str(binary_fd), *command]
+        try:
+            process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                       stderr=subprocess.PIPE, start_new_session=True, env=env,
+                                       cwd=root if native else None,
+                                       pass_fds=(guard.fileno(), binary_fd) if native else ())
+        finally:
+            if native:
+                guard.close()
     except OSError as exc:
+        if control:
+            control.close()
         raise Blocked(failure) from exc
 
     def discard() -> None:
@@ -98,14 +104,18 @@ def _start(command: list[str], root: Path, *, binary_fd: int | None = None) -> S
                 pass
 
     try:
+        if control:
+            control.settimeout(3)
+            if control.recv(1) != b'1':
+                raise Blocked(failure)
         drain = threading.Thread(target=discard, daemon=True)
-        session = SessionProcess(process, root, process.stdin, process.stdout, drain)
+        session = SessionProcess(process, root, process.stdin, process.stdout, drain, control)
         drain.start()
         return session
     except BaseException as exc:
         # No session has reached the caller's shutdown handler yet.
-        with process:
-            _terminate(process)
+        with process.stdin, process.stdout, process.stderr:
+            _stop(process, control)
         if isinstance(exc, (OSError, RuntimeError)):
             raise Blocked(failure) from exc
         raise

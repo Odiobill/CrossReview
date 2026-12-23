@@ -22,6 +22,7 @@ from .screen import Package
 
 MAX_FRAME = 40 * 1024 * 1024
 MAX_REPLY = 1024 * 1024
+MAX_PERMISSION = 4096
 AskPermission = Callable[[str, float, Callable[[], bool]], str]
 
 
@@ -145,7 +146,7 @@ def _merge_call(calls: dict[str, Json], update: Json) -> Json:
     call = calls.pop(call_id, {})
     if update.get('sessionUpdate') == 'tool_call':
         call.clear()
-    for key in ('title', 'kind', 'rawInput', 'locations'):
+    for key in ('title', 'kind', 'rawInput', 'locations', 'content'):
         if key in update:
             call[key] = update[key]
     return call
@@ -168,19 +169,45 @@ def _has_input_text(raw: object) -> bool:
     return False
 
 
+def _display_budget(value: object, remaining: int, depth: int = 0) -> int:
+    # Lower bound before JSON escaping, which can expand a single large string.
+    remaining -= 2 * depth + 1
+    if isinstance(value, str):
+        return remaining - len(value)
+    if isinstance(value, (dict, list)):
+        for item in value:
+            if remaining < 0:
+                break
+            if isinstance(value, dict):
+                remaining -= len(item)
+                item = value[item]
+            remaining = _display_budget(item, remaining, depth + 1)
+    return remaining
+
+
 def _permission_details(call: Json) -> str | None:
+    if _display_budget(call, MAX_PERMISSION) < 0:
+        return None
     title = call.get('title')
-    raw = call.get('rawInput')
     locations = call.get('locations') or []
     if (title is not None and not _nonblank(title)
             or not isinstance(locations, list)
             or any(not isinstance(loc, dict) or not _nonblank(loc.get('path')) for loc in locations)):
         return None
-    if not (title or locations or _has_input_text(raw)):
+    if not (title or _has_input_text(call.get('rawInput'))):
         return None
-    # Keep the entire input visible. Do not elicit on truncated commands.
-    details = json.dumps(call, indent=2, allow_nan=False)
-    return details if len(details) <= 4096 else None
+    # Keep every action detail visible. Do not elicit on truncated commands or edits.
+    parts = []
+    remaining = MAX_PERMISSION
+    try:
+        for part in json.JSONEncoder(indent=2, allow_nan=False).iterencode(call):
+            remaining -= len(part)
+            if remaining < 0:
+                return None
+            parts.append(part)
+    except ValueError:
+        return None
+    return ''.join(parts)
 
 
 def _once_option(options: object) -> str | None:

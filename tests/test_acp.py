@@ -2,12 +2,13 @@ import json
 import os
 import subprocess
 import sys
+import tracemalloc
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from crossreview.acp import _Transport, run_turn
+from crossreview.acp import _Transport, _permission_details, run_turn
 from crossreview.contracts import Blocked
 from crossreview.provider import Destination
 from crossreview.screen import Package
@@ -335,6 +336,44 @@ class ACPTest(unittest.TestCase):
                   permission(51, dict(call, rawInput=dict(path="x" * 10000)))]
         reply = self.execute(script(steps), account=None, ask_permission=lambda *_: self.fail("unsafe choice"))
         self.assertEqual(reply.text, "done")
+
+    def test_locations_alone_cannot_authorize_an_action(self):
+        call = dict(toolCallId="edit", kind="edit", locations=[dict(path="a")])
+        reply = self.execute(script([permission(10, call)]), account=None,
+                             ask_permission=lambda *_: self.fail("path alone cannot authorize an edit"))
+        self.assertEqual(reply.text, "done")
+
+    def test_proposed_diff_is_visible_in_full_from_progress_and_permission(self):
+        diff = dict(type="diff", path="a", oldText="old", newText="proposed")
+        call = dict(toolCallId="edit", title="Update file", content=[diff])
+        steps = [dict(message=notification(dict(call, sessionUpdate="tool_call"))),
+                 permission(10, dict(toolCallId="edit"), allow=True),
+                 permission(11, call, allow=True)]
+        forms = []
+        self.execute(script(steps), account=None,
+                     ask_permission=lambda details, *_: forms.append(json.loads(details)) or "accept")
+        self.assertEqual([form.get("content") for form in forms], [[diff], [diff]])
+
+    def test_oversized_edit_cannot_elicit(self):
+        call = dict(toolCallId="edit", title="Edit", locations=[dict(path="a")],
+                    content=[dict(type="diff", path="a", newText="x" * 4096)])
+        reply = self.execute(script([permission(10, call)]), account=None,
+                             ask_permission=lambda *_: self.fail("oversized edit"))
+        self.assertEqual(reply.text, "done")
+
+    def test_deep_permission_input_stops_formatting_at_the_limit(self):
+        raw = ["x"] * 10000
+        for _ in range(300):
+            raw = [raw]
+        # Indentation alone would cost 6 MiB. An escaped scalar also must fit.
+        for value in (raw, "\U0001f601" * 150000):
+            with self.subTest(kind=type(value).__name__):
+                tracemalloc.start()
+                try:
+                    self.assertIsNone(_permission_details(dict(title="Run", rawInput=value)))
+                    self.assertLess(tracemalloc.get_traced_memory()[1], 1024 * 1024)
+                finally:
+                    tracemalloc.stop()
 
     def test_blank_malformed_or_stale_permission_details_cannot_elicit(self):
         for details in (dict(title="   "), dict(title=["bad"]), dict(rawInput="   "),
