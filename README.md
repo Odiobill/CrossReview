@@ -11,7 +11,7 @@
 CrossReview is a Linux plugin for Codex. Keep procedures, project decisions and preferences in a Git-backed Markdown vault, then recall them from a fresh session. The files are ordinary Markdown that you can edit in Obsidian or your favorite editor.
 
 > **Local personal release candidate · 0.1.7**
-> This unreleased build adds explicit Antigravity edits for one task or named plan alongside independent reviews and read-only delegation. External use defaults off per local repository. Existing review grants do not enable editing. Diagnostics and the optional vault work locally. Stock Codex Desktop and CLI live validation is pending.
+> This unreleased build adds explicit Antigravity edits for one task or named plan alongside independent reviews and read-only delegation. External use defaults off per local repository. Existing review grants do not enable editing. Diagnostics and the optional vault work locally. A signed-in Desktop implementation passed on a synthetic repository. Live CLI validation is pending.
 
 ## Install in Codex
 
@@ -144,7 +144,7 @@ The acceptance suite uses synthetic repositories and a simulated provider. A pas
 
 ### Native validation
 
-Writable delegation has only offline synthetic coverage. Release requires separately authorized tests with synthetic repositories in stock Codex Desktop and CLI demonstrating consent, a real edit, independent verification and recovery. The earlier live trials below covered review and read-only work.
+A [signed-in Desktop trial](docs/validation/2026-12-23-writable-desktop-live.md) completed a writable shipping task with one prompt and no retries. Independent offline tests confirmed the fix. The [stock Codex synthetic checks](docs/validation/2026-12-23-writable-stock-codex.md) covered interactive CLI editing and interruption recovery with a simulated provider. Signed-in CLI validation and live recovery remain open and require separate authorization.
 
 Run the native launch tests inside a network-disabled namespace. The offline suite uses synthetic ACP peers to check server version `1.6.1`, default mode, the requested model, usage updates and one-time permissions. The native candidate uses the selected checkout as both process and session working directory. Working-change selection compares Git index metadata and hashes raw candidate files when needed. Unrecognized index layouts or unmerged entries stop with `unsupported_index`. Submodule checks compare the recorded commit and checked-out HEAD. A changed gitlink or HEAD is unsupported, and edits inside a submodule at the same HEAD are outside the parent review. Untracked prompt inputs require explicit selection. Screening applies to selected material and cannot restrict what the CLI accesses.
 
