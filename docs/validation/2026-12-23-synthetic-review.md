@@ -25,7 +25,7 @@ Only sanitized observations were retained. Raw frames, usage values, account and
 
 ## Offline diagnosis
 
-The [pre-prompt check](../../plugin/crossreview/acp.py#L368-L394) accepts only command announcements. The [ACP v1 schema](https://agentclientprotocol.com/protocol/v1/schema) defines `usage_update` as a session notification with token counts and optional cumulative cost. It is distinct from a request for account quota. The notification type alone is sufficient to explain the rejection. The precise live fields were not retained.
+The [pre-prompt check](https://github.com/Odiobill/CrossReview/blob/6e63fca9b774d35a2e6e4e5f53da9a788b1a2d66/plugin/crossreview/acp.py#L368-L394) accepts only command announcements. The [ACP v1 schema](https://agentclientprotocol.com/protocol/v1/schema) defines `usage_update` as a session notification with token counts and optional cumulative cost. It is distinct from a request for account quota. The notification type alone is sufficient to explain the rejection. The precise live fields were not retained.
 
 Five isolated pipe tests used synthetic messages and the staged transport. No provider process was involved.
 

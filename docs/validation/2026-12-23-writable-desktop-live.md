@@ -8,7 +8,7 @@
 
 The checkout had one commit on `main`, no remotes, a clean index and one tracked file. The function in `shipping.py` incorrectly allowed free shipping at exactly €50. A network-disabled baseline check found exactly one mismatch among the 10,001 integer subtotals from 0 to 10,000 cents.
 
-The assigned paths were `shipping.py` and the absent `test_shipping.py`. The assignment required a strict threshold above 5,000 cents, a preserved function signature and standard-library tests at 4,999, 5,000 and 5,001 cents. The selected prompt contained only the brief, the file contents and absence marker, and the implementation rubric. Its 2,204-byte SHA-256 digest matched the locally screened package, `13a8d2d6cab19030fd46467fc89b5070203e1d5baaf1763725d4a652241be9e4`. This digest covers the prompt only. Native Antigravity had access to the full fixture through its usual permissions.
+The assigned paths were `shipping.py` and the absent `test_shipping.py`. The assignment required a strict threshold above 5,000 cents, a preserved function signature and standard-library tests at 4,999, 5,000 and 5,001 cents. The selected prompt contained only the brief, the file contents and absence marker, and the implementation rubric. The prompt was 2,204 bytes long. Its SHA-256 digest matched the locally screened package, `13a8d2d6cab19030fd46467fc89b5070203e1d5baaf1763725d4a652241be9e4`. This digest covers the prompt only. Native Antigravity had access to the full fixture through its usual permissions.
 
 ## Desktop observations
 
