@@ -43,7 +43,7 @@ def rubric(job: Assignment) -> str:
             f'with id, status (one of {statuses}), claim, reference), deferred '
             '(array of finding objects), questions (array of strings), limitations. '
             'For evidence and reference, use a single JSON string containing one exact project-relative path. '
-            'Finding example for illustration only: '
+            'An illustrative finding is '
             '{"id":"F1","severity":"minor","claim":"Missing boundary case","evidence":"src.py"}. '
             'Use dispositions for every selected finding on fixes and every prior finding '
             'on branch reviews, otherwise empty. Report new breakage as findings, deferred '

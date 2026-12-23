@@ -3,6 +3,8 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
+import hashlib
+import json
 import unittest
 
 from crossreview.contracts import Host
@@ -195,6 +197,19 @@ class ServiceTests(unittest.TestCase):
         self.host = replace(self.host, request_id='unknown')
         self.provider.text = self.provider.text.replace('context.py', 'invented.py')
         self.assertIn('invalid_response', self.execute().limitations)
+
+    def test_singleton_evidence_preserves_wire_digest(self):
+        body = json.loads(self.provider.text)
+        body['findings'][0]['evidence'] = ['file.txt']
+        self.provider.text = json.dumps(body, indent=2)
+        expected_digest = hashlib.sha256(self.provider.text.encode('utf-8')).hexdigest()
+
+        result = self.execute()
+        self.assertEqual((result.state, result.decision), ('complete', 'open'))
+        self.assertEqual(result.evidence[0].evidence, 'file.txt')
+        receipt = self.other.ledger.recent(self.repo.key)[0]
+        self.assertEqual(receipt.report_digest, expected_digest)
+        self.assertEqual(result.metadata['report_digest'], expected_digest)
 
     def test_negative(self):
         result = self.execute()
