@@ -129,11 +129,11 @@ with provider.launch(Path.home(), personal_destination(), lambda: True) as sessi
                     os.close(fd)
 
     def test_untrusted_or_changed_binary_blocks_launch(self):
-        self.assertIn('personal_runtime_unvalidated', acp.PersonalProvider().inspect_provider().reasons)
         self.assertEqual(self.candidate().inspect_provider().reasons, ())
         for mutation in ('writable', 'symlink', 'alias', 'replaced'):
             with self.subTest(mutation=mutation):
-                provider = self.candidate()
+                provider = acp.PersonalProvider()
+                self.assertEqual(provider.inspect_provider().reasons, ())
                 other = self.home / mutation
                 if mutation == 'writable':
                     self.cli.chmod(0o777)

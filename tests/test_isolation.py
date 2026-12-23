@@ -100,7 +100,7 @@ class IsolationTests(unittest.TestCase):
                         self.fail('unexpected launch')
             start.assert_not_called()
 
-    def test_live_launch_is_blocked(self):
-        with self.assertRaisesRegex(Blocked, 'provider_not_ready'):
+    def test_missing_cli_blocks_launch(self):
+        with patch('shutil.which', return_value=None), self.assertRaisesRegex(Blocked, 'provider_not_ready'):
             with PersonalProvider().launch(Path.cwd(), personal_destination(), self.fail):
                 self.fail('unexpected live launch')

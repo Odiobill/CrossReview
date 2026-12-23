@@ -99,6 +99,18 @@ class StateTests(unittest.TestCase):
         form = self.two.begin('declined', dest, 'manual', True)
         self.assertEqual(self.two.decide(form, 'cancel').decision, 'declined')
 
+    def test_v2_restrictions_survive_fresh_consent_namespace(self):
+        dest = personal_destination()
+        with self.one.transaction() as con:
+            con.execute("INSERT INTO cancelled VALUES (?, 'antigravity/personal-v2', '', ?, 'first')",
+                        (self.key, dest.model))
+            for decision in ('declined', 'awaiting'):
+                con.execute("INSERT INTO decisions VALUES (?, 'antigravity/personal-v2', '', ?, "
+                            "?, NULL, NULL, NULL)", (decision, dest.model, decision))
+        self.assertIsNone(self.two.begin(self.key, dest, 'first', False))
+        for decision in ('declined', 'awaiting'):
+            self.assertIsNone(self.two.begin(decision, dest, 'first', False))
+
     def test_manual_recovers_abandoned_form(self):
         one, two, key, dest = self.one, self.two, self.key, self.dest
         abandoned = one.begin(key, dest, "a", False)

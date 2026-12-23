@@ -82,7 +82,7 @@ class PluginTests(unittest.TestCase):
             self.assertIn("new evidence", skill.lower())
             self.assertIn("vault", self.manifest["description"].lower())
 
-    def test_packaged_preview_cannot_enroll_or_dispatch(self):
+    def test_packaged_untrusted_cli_cannot_enroll_or_dispatch(self):
         home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         stage = build(home / 'plugin')
         repo = make_repo(home / 'repo')
@@ -97,9 +97,9 @@ class PluginTests(unittest.TestCase):
             self.assertEqual(call('manage', action='enable', personal=True)['reason'], 'invalid_arguments')
             blocked = call('manage', action='enable')
             self.assertEqual(blocked['reason'], 'provider_not_ready')
-            self.assertIn('personal_runtime_unvalidated', blocked['reasons'])
+            self.assertIn('untrusted_installation', blocked['reasons'])
             summary = blocked['readiness']['summary'].lower()
-            for term in ('native', 'synthetic review', 'separate'):
+            for term in ('native', 'installation', 'agy'):
                 self.assertIn(term, summary)
             self.assertEqual(call('manage', action='status')['grant'], 'missing')
         store = Store(home / '.local/state/crossreview/state.sqlite3')
@@ -167,10 +167,13 @@ class PluginTests(unittest.TestCase):
             self.assertFalse(marker.exists())
             skill = (first / 'skills/crossreview/SKILL.md').read_text()
             for instructions in (skill, guidance):
-                for term in ('personal mode', 'blocked', 'external_only', 'one independent local review',
+                for term in ('personal mode', 'external_only', 'one independent local review',
                              'version_check', 'refresh_quota', 'existing cli profile',
-                             'synthetic review', 'full worktree'):
+                             'full worktree'):
                     self.assertIn(term, instructions.lower())
+            self.assertIn('consent', guidance.lower())
+            for name in ('review', 'delegate', 'manage'):
+                self.assertNotIn('blocked', tools[name]['description'].lower())
             for action in ('enable', 'disable', 'status', 'doctor'):
                 self.assertIn('$crossreview ' + action, skill)
 

@@ -11,7 +11,7 @@ from time import monotonic
 from .acp import AskPermission, PersonalProvider, doctor_version
 from .contracts import Assignment, Blocked, Host, Json, Outcome, REVIEW_KINDS
 from .isolation import ConfinementCheck, LaunchAuthorization
-from .provider import (CLI_UNAVAILABLE, MODEL, PREVIEW_LIMIT, PROVIDER,
+from .provider import (MODEL, PERSONAL_VERSION, PROVIDER, RUNTIME_GUIDANCE,
                        ProviderNotReady, ProviderStatus, blockers,
                        consent_destination, readiness, require_ready)
 from .quota import read_quota
@@ -29,10 +29,7 @@ def _result(state, reason: str | tuple[str, ...], receipt=None, metadata=None, *
     limitations = (reason,) if isinstance(reason, str) else reason
     guidance = []
     if unsent:
-        if 'personal_runtime_unvalidated' in limitations or 'provider_unavailable' in limitations:
-            guidance.append(PREVIEW_LIMIT)
-        if 'provider_unavailable' in limitations:
-            guidance.append(CLI_UNAVAILABLE)
+        guidance.extend(RUNTIME_GUIDANCE[r] for r in limitations if r in RUNTIME_GUIDANCE)
         guidance.append('No request went to Antigravity for this attempt.')
     if state == 'fallback':
         guidance.append('The native route allows one independent local review of this scope. '
@@ -200,8 +197,8 @@ class Service:
             if self._production:
                 version, check = doctor_version(result['cli'], confinement)
                 result.update(version=version, version_check=check)
-                if version:
-                    result['reasons'] = tuple(r for r in result['reasons'] if r != 'version_unverified')
+                if version and version != PERSONAL_VERSION:
+                    result['reasons'] += ('unsupported_version',)
             else:
                 result['version_check'] = dict(state='verified' if status.version else 'unavailable')
         if action in ('status', 'doctor'):

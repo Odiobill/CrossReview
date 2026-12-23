@@ -9,8 +9,8 @@ import os
 from pathlib import Path
 import re
 import select
-import shutil
 import subprocess
+from threading import Lock
 import time
 
 from . import isolation
@@ -514,32 +514,26 @@ def run_turn(process: SessionProcess, destination: Destination, package: Package
 
 
 class PersonalProvider:
-    """Public assignments stay blocked pending a synthetic review and release decision."""
+    """Bind the first trusted installation for the life of this provider."""
 
     run_turn = staticmethod(run_turn)
 
     def __init__(self, candidate: isolation._PersonalRuntime | None = None):
+        self._lock = Lock()
         self._candidate = candidate
+        self._expected = None
         if candidate is not None:
-            try:
-                self._expected = candidate.inspect()
-            except Blocked as error:
-                self._blocked = error.code
-            except (OSError, RuntimeError, ValueError):
-                self._blocked = 'unsafe_personal_runtime'
-            else:
-                self._blocked = None
+            self.inspect_provider()
 
     def inspect_provider(self) -> ProviderStatus:
-        if self._candidate is None:
-            if not shutil.which('agy'):
-                return personal_status(('provider_unavailable',))
-            return personal_status(('personal_runtime_unvalidated', 'version_unverified'))
-        if self._blocked:
-            return personal_status((self._blocked,))
         try:
-            if self._expected != self._candidate.inspect():
-                return personal_status(('personal_runtime_changed',))
+            with self._lock:
+                candidate = self._candidate or isolation._PersonalRuntime.discover()
+                identity = candidate.inspect()
+                if self._expected is None:
+                    self._candidate, self._expected = candidate, identity
+                elif self._expected != identity:
+                    return personal_status(('personal_runtime_changed',))
         except Blocked as error:
             return personal_status((error.code,))
         except (OSError, RuntimeError, ValueError):

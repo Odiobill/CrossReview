@@ -20,20 +20,35 @@ from .provider import MODEL, diagnostic_binary, installed_header, settings
 
 @dataclass(frozen=True)
 class _PersonalRuntime:
-    """Internally supplied candidate bound to the trusted native installation."""
+    """Candidate bound to the trusted native installation."""
     binary: Path
 
-    def inspect(self) -> tuple[int, int, int]:
+    @classmethod
+    def discover(cls):
+        if sys.platform != 'linux' or not hasattr(os, 'pidfd_open') or not Path('/proc/self/fd').is_dir():
+            raise Blocked('unsupported_platform')
         cli = shutil.which('agy')
         if not cli:
             raise Blocked('provider_unavailable')
         binary = diagnostic_binary(cli)
-        if binary is None or binary != self.binary:
+        if binary is None:
             raise Blocked('untrusted_installation')
-        info = binary.stat()
+        return cls(binary)
+
+    def inspect(self) -> tuple[int, int, int]:
+        try:
+            info = self.binary.stat()
+        except FileNotFoundError as exc:
+            raise Blocked('provider_unavailable') from exc
+        identity = info.st_dev, info.st_ino, info.st_ctime_ns
+        if self.discover() != self:
+            raise Blocked('personal_runtime_changed')
+        current = self.binary.stat()
+        if (current.st_dev, current.st_ino, current.st_ctime_ns) != identity:
+            raise Blocked('personal_runtime_changed')
         if info.st_uid not in (0, os.getuid()) or info.st_mode & 0o022:
             raise Blocked('untrusted_installation')
-        return info.st_dev, info.st_ino, info.st_ctime_ns
+        return identity
 
     @contextmanager
     def pinned(self, expected: tuple[int, int, int]):

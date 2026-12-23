@@ -444,7 +444,7 @@ class ProtocolTests(unittest.TestCase):
 
     def test_blocked_enable_explains_without_enrollment(self):
         self.init()
-        with patch('crossreview.acp.shutil.which', return_value=None):
+        with patch('shutil.which', return_value=None):
             self.provider.status = PersonalProvider().inspect_provider()
         self.call(1, 'manage', action='enable')
         result = self.read()['result']
@@ -466,7 +466,7 @@ class ProtocolTests(unittest.TestCase):
 
     def test_blocked_assignments_keep_all_reasons_and_route_only_once(self):
         self.init()
-        with patch('crossreview.acp.shutil.which', return_value='/synthetic/agy'):
+        with patch('shutil.which', return_value='/synthetic/agy'):
             self.provider.status = PersonalProvider().inspect_provider()
         self.job['purpose'] = 'PRIVATE'
         receipt = None
@@ -485,12 +485,11 @@ class ProtocolTests(unittest.TestCase):
                     self.assertTrue(receipt)
                 else:
                     self.assertEqual(data['receipt_id'], receipt if number == 2 else None)
-                self.assertEqual(data['limitations'], ['personal_runtime_unvalidated',
-                                 'version_unverified'])
+                self.assertEqual(data['limitations'], ['untrusted_installation'])
                 self.assertEqual(data['details']['mode'], 'personal')
                 summary = data['details']['summary'].lower()
                 self.assertIn('blocked', summary)
-                self.assertIn('signed-in', summary)
+                self.assertIn('installation', summary)
                 self.assertIn('no request', summary)
                 self.assertIn('antigravity', summary)
                 self.assertIn('this attempt', summary)

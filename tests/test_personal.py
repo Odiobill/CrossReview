@@ -258,23 +258,35 @@ class PersonalIntegrationTests(SyntheticRuntime):
                 self.assertNotEqual(result.state, 'complete')
                 self.assertFalse(self.prompts())
 
-    def test_matching_anonymous_version_cannot_activate_a_saved_grant(self):
-        with self.assignment_peer() as provider:
-            Service(self.store, provider).manage(self.host, 'enable', self.ask)
-            service = Service(Store(self.store.path))
-            with patch('crossreview.service.doctor_version', return_value=('1.6.1', dict(state='verified'))):
-                doctor = service.manage(self.host, 'doctor', self.fail)
+    def test_default_requires_fresh_consent_before_native_launch(self):
+        with self.store.transaction() as con:
+            con.execute("INSERT INTO decisions VALUES (?, 'antigravity/personal-v2', '', ?, "
+                        "'enabled', NULL, NULL, NULL)", (resolve(self.host.primary, None).key, self.dest.model))
+        with self.assignment_peer():
+            service = Service(self.store)
+            with patch('crossreview.isolation._start', side_effect=self.fail) as start:
+                self.assertEqual(service.manage(self.host, 'status', self.fail)['grant'], 'missing')
+                self.assertEqual(service.execute(self.host, self.job, Decisions('cancel'), Event()).state, 'pending')
+                self.assertEqual(service.manage(self.host, 'enable', self.ask)['grant'], 'enabled')
+                self.assertEqual(len(self.ask.forms), 1)
+                start.assert_not_called()
+            restarted = Service(Store(self.store.path))
+            self.assertEqual(restarted.execute(self.host, self.job, self.fail, Event()).state, 'complete')
+            self.assertEqual(self.prompts(), ['ordinary'])
+            restarted.manage(self.host, 'disable', self.fail)
+            with patch('crossreview.isolation._start') as start:
+                result = restarted.execute(replace(self.host, request_id='disabled'), self.job, self.fail, Event())
+                self.assertIn('disabled', result.limitations)
+                start.assert_not_called()
+
+    def test_matching_anonymous_version_is_independent_of_grant(self):
+        with self.assignment_peer(), patch('crossreview.service.doctor_version',
+                                           return_value=('1.6.1', dict(state='verified'))):
+            doctor = Service(self.store).manage(self.host, 'doctor', self.fail)
             self.assertEqual(doctor['version'], '1.6.1')
-            self.assertEqual(doctor['version_check']['state'], 'verified')
-            self.assertEqual(doctor['grant'], 'enabled')
-            self.assertIn('personal_runtime_unvalidated', doctor['reasons'])
-            self.assertEqual(doctor['readiness']['state'], 'blocked')
-            with self.assertRaisesRegex(Blocked, 'provider_not_ready'):
-                service.manage(self.host, 'enable', self.fail)
-            outcome = service.execute(self.host, self.job, self.fail, Event())
-            self.assertIn('personal_runtime_unvalidated', outcome.limitations)
-            self.assertEqual(outcome.route, 'native')
-            self.assertIsNone(outcome.metadata)
+            self.assertEqual(doctor['grant'], 'missing')
+            self.assertEqual(doctor['readiness']['state'], 'ready')
+            self.assertIsNone(doctor['session_model'])
             self.assertFalse(self.prompts())
 
     def test_exposure_begins_at_personal_launch_before_prompt(self):

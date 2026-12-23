@@ -15,11 +15,16 @@ MODEL = 'gemini-4-neon-high'
 PERSONAL_VERSION = '1.6.1'
 
 
-PREVIEW_LIMIT = ('Live Antigravity reviews, delegation and enrollment are blocked in this preview. '
-                 'A signed-in synthetic review of native access needs separate approval.')
 PERSONAL_POLICY = ('Native access uses the full worktree, existing CLI profile and current CLI sign-in. CrossReview requests paid fallback off. '
-                   'Account, requested model and billing are unverified. Charges are possible.')
-CLI_UNAVAILABLE = 'The agy CLI is unavailable.'
+                   'Account, session model and billing are unverified. Charges are possible.')
+RUNTIME_GUIDANCE = {
+    'provider_unavailable': 'The agy CLI is unavailable. Check the installation and PATH.',
+    'untrusted_installation': 'Blocked unsafe or unrecognized agy installation. Check its path and permissions.',
+    'unsafe_personal_runtime': 'Cannot inspect agy safely. Check the installation and permissions.',
+    'personal_runtime_changed': 'The agy installation changed. Verify it and restart CrossReview.',
+    'unsupported_platform': 'Native access requires Linux with pidfd support and /proc.',
+    'unsupported_version': f'Assignments require agy {PERSONAL_VERSION}. The detected version is incompatible.',
+}
 _SYSTEM_CLI = Path('/usr/bin/agy')
 _NATIVE_CLI = Path('/usr/lib/antigravity-cli/agy')
 _WRAPPER = b'#!/bin/sh\nexport AGY_CLI_DISABLE_AUTO_UPDATE=1\nexec /usr/lib/antigravity-cli/agy "$@"\n'
@@ -152,20 +157,19 @@ def require_ready(status: ProviderStatus) -> Destination:
 
 
 def readiness(reasons: tuple[str, ...], version_check: Json | None = None) -> Json:
+    parts = []
     if not reasons:
-        return dict(state='ready', summary='Eligible for consent. Assignments require approval and a '
-                                           'separate session check. ' + PERSONAL_POLICY)
-    parts = [PREVIEW_LIMIT, PERSONAL_POLICY]
-    if 'provider_unavailable' in reasons:
-        parts.append(CLI_UNAVAILABLE)
-    elif 'personal_runtime_unvalidated' in reasons:
-        state = (version_check or {}).get('state')
-        parts.append({
-            'verified': 'Doctor verified only the anonymous CLI version.',
-            'failed': 'The CLI version check failed.',
-            'unsupported': 'Doctor skipped the version check for an unsupported installation.',
-            'unavailable': 'The optional version-check sandbox is unavailable.',
-        }.get(state, 'The CLI version was not checked.'))
-    parts.append('Local diagnostics and the vault work. '
-                 'Signing in or refreshing quota cannot enable assignments.')
-    return dict(state='blocked', summary=' '.join(parts))
+        parts.append('Eligible for consent. A repository grant is required.')
+    elif 'unsupported_version' not in reasons:
+        parts.append('Consent blocked.')
+    parts.extend(RUNTIME_GUIDANCE[r] for r in reasons if r in RUNTIME_GUIDANCE)
+    parts.append({
+        'verified': 'Doctor verified only the anonymous CLI version.',
+        'failed': 'The optional CLI version check failed.',
+        'unsupported': 'Doctor skipped the version check for an unsupported installation.',
+        'unavailable': 'The optional version-check sandbox or CLI is unavailable.',
+    }.get((version_check or {}).get('state'), 'The CLI version was not checked.'))
+    if 'unsupported_version' not in reasons:
+        parts.append(f'Each live session checks for agy {PERSONAL_VERSION} before prompting.')
+    parts.append(PERSONAL_POLICY)
+    return dict(state='blocked' if reasons else 'ready', summary=' '.join(parts))

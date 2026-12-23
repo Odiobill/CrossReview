@@ -12,7 +12,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from crossreview.contracts import Blocked, Host
+from crossreview.contracts import Host
 from crossreview.isolation import _confined, confinement_status
 from crossreview.service import Service
 from crossreview.state import Store
@@ -56,25 +56,17 @@ class DoctorTests(unittest.TestCase):
             self.assertEqual(result['reasons'], ('provider_unavailable',))
             self.assertIn('agy', summary)
             self.assertIn('unavailable', summary)
-        if result['cli']:
-            self.assertIn('version_unverified', result['reasons'])
-
-    def assert_preview(self, result):
-        self.assertEqual(result.get('mode'), 'personal')
-        self.assertEqual(result['model'], 'gemini-4-neon-high')
-        self.assertIsNone(result['session_model'])
-        self.assertEqual(result['readiness']['state'], 'blocked')
-        summary = result['readiness']['summary'].lower()
-        for word in ('preview', 'live', 'delegation', 'local', 'quota', 'signing in',
-                     'signed-in', 'native', 'current cli sign-in', 'paid fallback off', 'charges', 'requested model'):
-            self.assertIn(word, summary)
-        self.assertLess(len(summary), 500)
+        if state in ('failed', 'unavailable') and result['cli']:
+            self.assertEqual(result['readiness']['state'], 'ready')
 
     def test_only_doctor_initializes_and_never_grants(self):
         status = self.service.manage(self.host, 'status', self.fail)
         self.assertEqual(status['grant'], 'missing')
-        self.assertEqual(status['reasons'], ('personal_runtime_unvalidated', 'version_unverified'))
-        self.assert_preview(status)
+        self.assertEqual(status['reasons'], ())
+        self.assertEqual(status['readiness']['state'], 'ready')
+        self.assertIsNone(status['session_model'])
+        for term in ('consent', 'native', 'current cli sign-in', 'charges', 'unverified', '1.6.1'):
+            self.assertIn(term, status['readiness']['summary'].lower())
         self.service.manage(self.host, 'disable', self.fail)
         status = self.service.manage(self.host, 'status', self.fail)
         injected = Service(self.service.store, Provider()).manage(self.host, 'doctor', self.fail)
@@ -85,10 +77,11 @@ class DoctorTests(unittest.TestCase):
         result = self.doctor()
         self.assertEqual(result['version'], '1.5.30')
         self.assertEqual(result['version_check']['state'], 'verified')
-        self.assert_preview(result)
+        self.assertEqual(result['readiness']['state'], 'blocked')
+        self.assertIn('1.6.1', result['readiness']['summary'])
         self.assertNotIn('provider_isolation', result)
         self.assertEqual(result['diagnostic_isolation'], 'ready')
-        self.assertEqual(result['reasons'], tuple(r for r in status['reasons'] if r != 'version_unverified'))
+        self.assertEqual(result['reasons'], ('unsupported_version',))
         self.assertEqual(result['quota'], dict(state='not_checked'))
         binary, args = self.launch.call_args.args
         self.assertEqual(binary, self.cli)
@@ -98,8 +91,6 @@ class DoctorTests(unittest.TestCase):
         self.assertIsNone(result['account'])
         self.assertIsNone(result['credits_protected'])
         self.assertEqual(self.service.manage(self.host, 'status', self.fail), status)
-        with self.assertRaisesRegex(Blocked, 'provider_not_ready'):
-            self.service.manage(self.host, 'enable', self.fail)
         job = replace(case('ordinary'), base='HEAD', head=None, target_mode='working', context_paths=())
         (self.host.primary / 'file.txt').write_text('updated')
         self.assertEqual(self.service.execute(self.host, job, self.fail, Event()).route, 'native')
