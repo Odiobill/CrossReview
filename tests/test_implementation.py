@@ -351,6 +351,31 @@ class ImplementationTests(unittest.TestCase):
         self.assertNotIn('report', out.details)
         self.assertEqual(out.details['observation']['changed_paths'], ['file.txt'])
 
+    def test_cancel_inside_receipt_transaction(self):
+        ledger = self.service.ledger
+        recover = ledger._recover
+
+        def cancel_before_update(con, row):
+            state = recover(con, row)
+            if state == 'submitted' and con.in_transaction:
+                self.cancel.set()
+            return state
+
+        self.provider.after_send = lambda: self.path.write_text('edit')
+        with patch.object(ledger, '_recover', cancel_before_update):
+            out = self.execute()
+        self.assertTrue(self.cancel.is_set())
+        self.assertIsNone(out.decision)
+        self.assertIn('cancelled', out.limitations)
+        self.assertNotIn('report', out.details)
+        self.assertNotIn('report_digest', out.metadata)
+        self.assertEqual(out.details['observation']['changed_paths'], ['file.txt'])
+        self.cancel.clear()
+        duplicate = self.execute()
+        self.assertEqual(duplicate.receipt_id, out.receipt_id)
+        self.assertIn('uncertain', duplicate.limitations)
+        self.assertEqual(self.provider.prompt_count, 1)
+
     def test_partial_delivery_is_uncertain(self):
         self.provider.partial_write = True
         out = self.execute()

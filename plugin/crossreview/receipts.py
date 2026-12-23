@@ -1,5 +1,6 @@
 """Durable, metadata-only assignment reservations."""
 
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 import fcntl
@@ -279,7 +280,7 @@ class Ledger:
             return False
         return self._transition(claim, expected, target, 'native' if target == 'native' else None)
 
-    def _transition(self, claim, expected, target, route, report_digest=None):
+    def _transition(self, claim, expected, target, route, report_digest=None, *, cancelled=None):
         if not claim.owner or not claim.token:
             return False
         with self.store.transaction() as con:
@@ -290,19 +291,23 @@ class Ledger:
             state = self._recover(con, row)
             if state != expected and not (state == 'revoked' and target in ('native', 'interrupted')):
                 return False
+            # BEGIN IMMEDIATE can wait after the caller's final authorization.
+            if target == 'complete' and cancelled is not None and cancelled():
+                return False
             cursor = con.execute("UPDATE receipts SET state=?, route=?, updated=?, token=?, report_digest=? WHERE id=?",
                                  (target, route, time.time(), claim.token if target == 'submitted' else None,
                                   report_digest, claim.id))
             return cursor.rowcount == 1
 
-    def finish(self, claim: Claim, outcome: Outcome) -> bool:
+    def finish(self, claim: Claim, outcome: Outcome, *,
+               cancelled: Callable[[], bool] | None = None) -> bool:
         if outcome.state not in ('complete', 'uncertain', 'interrupted', 'revoked'):
             return False
         if outcome.receipt_id not in (None, claim.id):
             return False
         return self._transition(claim, 'submitted', outcome.state,
                                 'external' if outcome.state == 'complete' else None,
-                                (outcome.metadata or {}).get('report_digest'))
+                                (outcome.metadata or {}).get('report_digest'), cancelled=cancelled)
 
     def take_native(self, claim: Claim) -> bool:
         """Assign fallback once for a matching inactive interrupted receipt."""

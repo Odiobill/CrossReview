@@ -216,10 +216,11 @@ def _dispatch(service, host, before, package, grant, claim, cancel, ask_permissi
         if not reasons and authorized():
             metadata['report_digest'] = sha256(reply.text.encode()).hexdigest()
             result = Outcome('complete', 'external', 'reported', (), (), claim.id, details, metadata=metadata)
-            if service.ledger.finish(claim, result):
+            if service.ledger.finish(claim, result, cancelled=cancel.is_set):
                 return result
-            reasons.append('receipt_failed')
-            current()  # A concurrent revocation can reject the final transition.
+            # Cancellation or revocation can reject the final transition.
+            if current():
+                reasons.append('receipt_failed')
         if 'revoked' in reasons:
             # Recovery records revocation against the original generation.
             # Releasing an unrecovered reservation would mark it interrupted.
