@@ -1,6 +1,6 @@
 {
   "name": "crossreview",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "Personal Antigravity reviews, read-only delegation and explicitly assigned edits default off. Give separate repository consent for editing. Includes a Git-backed Markdown vault.",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
