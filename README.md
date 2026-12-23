@@ -11,7 +11,7 @@
 CrossReview is a Linux plugin for Codex. Keep procedures, project decisions and preferences in a Git-backed Markdown vault, then recall them from a fresh session. The files are ordinary Markdown that you can edit in Obsidian or your favorite editor.
 
 > **Local developer preview · 0.1.5**
-> CrossReview runs in personal mode for one developer on a trusted machine. It has no mode switch. Try a disposable project and synthetic notes. Local diagnostics and the optional vault work without Antigravity. Enrollment, live Antigravity reviews and read-only delegation are **blocked**. A synthetic review still needs separate authorization. See [Provider status](#provider-status).
+> CrossReview runs in personal mode for one developer on a trusted machine. It has no mode switch. Try a disposable project and synthetic notes. Local diagnostics and the optional vault work without Antigravity. Enrollment, live Antigravity reviews and read-only delegation are **blocked**. A [live synthetic review](docs/validation/2026-12-23-native-synthetic-review.md) reached the model and exposed a verdict format mismatch. See [Provider status](#provider-status).
 
 ## Install in Codex
 
@@ -80,7 +80,7 @@ Doctor assumes the installed executables stay in place between validation and la
 | Code | Meaning |
 | --- | --- |
 | `provider_unavailable` | CrossReview could not find the CLI. Local features still work. |
-| `personal_runtime_unvalidated` | The native runtime has only synthetic offline coverage. A signed-in synthetic review needs separate authorization. |
+| `personal_runtime_unvalidated` | A signed-in turn completed, but the returned evidence failed validation. Live assignments remain blocked. |
 | `version_unverified` | This call did not establish the CLI version. Status always skips the check. Doctor removes this reason only on success. |
 
 Doctor reports `version_check.state` as `verified`, `unavailable` for a missing CLI or sandbox, `unsupported` for an unrecognized installation, or `failed` when the check fails. For example, a timeout leaves the version unknown. Even a verified version leaves live assignments blocked.
@@ -128,7 +128,7 @@ The acceptance suite uses synthetic repositories and a simulated provider. A pas
 
 Run the native launch tests inside a network-disabled namespace. The offline suite uses synthetic ACP peers to check server version `1.6.1`, default mode, the requested model, usage updates and one-time permissions. The native candidate uses the selected checkout as both process and session working directory. Working-change selection compares Git index metadata and hashes raw candidate files when needed. Unrecognized index layouts or unmerged entries stop with `unsupported_index`. Submodule checks compare the recorded commit and checked-out HEAD. A changed gitlink or HEAD is unsupported, and edits inside a submodule at the same HEAD are outside the parent review. Untracked prompt inputs require explicit selection. Screening applies to selected material and cannot restrict what the CLI accesses.
 
-The [empty signed-in session](docs/validation/2026-12-23-empty-acp-session.md) used a disposable profile. The [subsequent synthetic review attempt](docs/validation/2026-12-23-synthetic-review.md) stopped after a usage notification, before sending a prompt. It produced no verdict and exhausted its authorization. A signed-in synthetic review of the native candidate needs separate approval to test an actual model turn, session configuration, tool permissions and billing evidence. Public activation requires a separate release decision.
+The [empty signed-in session](docs/validation/2026-12-23-empty-acp-session.md) used a disposable profile. The [subsequent synthetic review attempt](docs/validation/2026-12-23-synthetic-review.md) stopped after a usage notification, before sending a prompt. It produced no verdict and exhausted its authorization. The [native synthetic review](docs/validation/2026-12-23-native-synthetic-review.md) then completed one turn and found the intended shipping regression. CrossReview rejected the response because the evidence path arrived as an array. A repeat needs separate authorization. Public activation requires a separate release decision.
 
 ## License
 
