@@ -37,11 +37,14 @@ def rubric(job: Assignment) -> str:
     statuses = ', '.join(_disposition_statuses(job))
     return (common + f' Keys: kind="{job.kind}", decision (approve or open), dimensions '
             f'(object with exactly {dimensions}; each value has decision approve or open, '
-            'claim (nonempty text), reference (exact project-relative path)), findings '
-            '(array of objects with id, severity [critical, major, minor, informational], '
-            'claim, evidence [exact project-relative path]), dispositions (array of objects '
-            f'with id, status [{statuses}], claim, reference), deferred '
+            'claim (nonempty text), reference), findings '
+            '(array of objects with id, severity (critical, major, minor or informational), '
+            'claim, evidence), dispositions (array of objects '
+            f'with id, status (one of {statuses}), claim, reference), deferred '
             '(array of finding objects), questions (array of strings), limitations. '
+            'For evidence and reference, use a single JSON string containing one exact project-relative path. '
+            'Finding example for illustration only: '
+            '{"id":"F1","severity":"minor","claim":"Missing boundary case","evidence":"src.py"}. '
             'Use dispositions for every selected finding on fixes and every prior finding '
             'on branch reviews, otherwise empty. Report new breakage as findings, deferred '
             'observations separately. For questions-only document deliverables use questions '
@@ -101,7 +104,11 @@ def assess(job: Assignment, reply: 'Reply', references=None) -> Outcome:
             _keys(item, ('id', 'severity', 'claim', 'evidence'))
             if item['severity'] not in SEVERITIES:
                 raise ValueError('invalid severity')
-            result.append(Finding(_text(item['id']), item['severity'], _text(item['claim']), reference(item['evidence'])))
+            path = item['evidence']
+            if isinstance(path, list) and len(path) == 1:
+                path = path[0]
+            item['evidence'] = reference(path)
+            result.append(Finding(_text(item['id']), item['severity'], _text(item['claim']), path))
         return tuple(result)
 
     try:

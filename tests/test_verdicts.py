@@ -32,11 +32,12 @@ class VerdictTests(unittest.TestCase):
         def check():
             return assess(job, Reply(json.dumps(body), 'gemini-4-neon-high', 'end_turn'))
 
-        with self.subTest('out-of-scope major'):
-            body['deferred'] = [dict(id='new', severity='major', claim='unrelated', evidence='src.py')]
-            result = check()
-            self.assertEqual((result.state, result.decision), ('complete', 'approve'))
-            self.assertEqual(result.details['deferred'], body['deferred'])
+        for evidence in ('src.py', ['src.py']):
+            with self.subTest(deferred_evidence=evidence):
+                body['deferred'] = [dict(id='new', severity='major', claim='unrelated', evidence=evidence)]
+                result = check()
+                self.assertEqual((result.state, result.decision), ('complete', 'approve'))
+                self.assertEqual(result.details['deferred'][0], dict(body['deferred'][0], evidence='src.py'))
         with self.subTest('selected minor must have a disposition'):
             body['deferred'] = []
             body['dispositions'][0]['status'] = 'deferred'
@@ -83,3 +84,53 @@ class VerdictTests(unittest.TestCase):
         body['decision'] = 'open'
         reply = Reply(json.dumps(body), 'gemini-4-neon-high', 'end_turn')
         self.assertEqual(assess(job, reply).decision, 'open')
+
+    def test_shipping_regression_evidence(self):
+        job = Assignment('ordinary', 'review', 'user', None, 'working', None, None,
+                         ('shipping.py', 'other.py'), (), (), (), 'report')
+        finding = dict(id='F1', severity='major', claim='Free shipping excludes 5000 cents.')
+        body = dict(kind='ordinary', decision='open', dimensions={
+            'conclusion': dict(decision='open', claim='Threshold changed.', reference='shipping.py')
+        }, findings=[finding], dispositions=[], deferred=[], questions=[], limitations=[])
+        for evidence in ('shipping.py', ['shipping.py']):
+            with self.subTest(evidence=evidence):
+                finding['evidence'] = evidence
+                text = json.dumps(body)
+                reply = Reply(text, 'gemini-4-neon-high', 'end_turn')
+                result = assess(job, reply)
+                self.assertEqual((result.state, result.decision), ('complete', 'open'))
+                self.assertEqual(result.evidence[0].evidence, 'shipping.py')
+                self.assertEqual(result.details['findings'][0]['evidence'], 'shipping.py')
+                self.assertEqual(reply.text, text)
+        for evidence in ([], ['shipping.py', 'other.py'], ['shipping.py', 'shipping.py'],
+                         [['shipping.py']], [1], [None], [True], [{}], ['unknown.py'],
+                         ['shipping.py:1'], [' shipping.py'], 'unknown.py', 'shipping.py:1'):
+            with self.subTest(evidence=evidence):
+                finding['evidence'] = evidence
+                self.assertEqual(assess(job, Reply(json.dumps(body), 'model', 'end_turn')).state, 'invalid')
+
+    def test_array_compatibility_is_limited_to_finding_evidence(self):
+        fixtures = json.loads((Path(__file__).parent / 'fixtures/replies.json').read_text())
+        job = Assignment('fix', 'review', 'user', None, 'committed', None, None,
+                         ('src.py',), (), (Finding('F1', 'minor', 'bug', 'src.py'),), ('F1',), 'report')
+        body = fixtures['fix']['positive']['body']
+        for field in (body['dimensions']['new_breakage'], body['dispositions'][0]):
+            with self.subTest(field=field):
+                field['reference'] = ['src.py']
+                self.assertEqual(assess(job, Reply(json.dumps(body), 'model', 'end_turn')).state, 'invalid')
+                field['reference'] = 'src.py'
+        delegate = Assignment('delegate', 'draft', 'user', None, 'committed', None, None,
+                              ('src.py',), (), (), (), 'report')
+        body = fixtures['delegate']['draft']['body']
+        for sources in ('src.py', [['src.py']]):
+            with self.subTest(sources=sources):
+                body['sources'] = sources
+                self.assertEqual(assess(delegate, Reply(json.dumps(body), 'model', 'end_turn')).state, 'invalid')
+
+    def test_review_rubric_illustrates_scalar_evidence(self):
+        job = Assignment('ordinary', 'review', 'user', None, 'working', None, None,
+                         ('src.py',), (), (), (), 'report')
+        prompt = rubric(job)
+        self.assertIn('single JSON string', prompt)
+        example, _ = json.JSONDecoder().raw_decode(prompt[prompt.index('{'):])
+        self.assertIsInstance(example['evidence'], str)
