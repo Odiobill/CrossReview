@@ -29,4 +29,4 @@ Both files were mounted read-only in a network-disabled namespace. All three add
 | 5,000 | True | False | False |
 | 5,001 | True | True | True |
 
-The result establishes one successful signed-in Desktop implementation. It does not measure cost, verify billing protection or demonstrate live interruption recovery. The [stock client synthetic checks](2026-12-23-writable-stock-codex.md) covered recovery with a simulated provider. A signed-in interactive CLI trial requires separate authorization.
+The result establishes one successful signed-in Desktop implementation. It does not measure cost, verify billing protection or demonstrate live interruption recovery. The [stock client synthetic checks](2026-12-23-writable-stock-codex.md) covered recovery with a simulated provider. The signed-in interactive CLI trial was later skipped by decision. See the [current release checklist](personal-release.md).

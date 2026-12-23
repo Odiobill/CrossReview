@@ -11,7 +11,7 @@
 CrossReview is a Linux plugin for Codex. Keep procedures, project decisions and preferences in a Git-backed Markdown vault, then recall them from a fresh session. The files are ordinary Markdown that you can edit in Obsidian or your favorite editor.
 
 > **Local personal release candidate · 0.1.7**
-> This unreleased build adds explicit Antigravity edits for one task or named plan alongside independent reviews and read-only delegation. External use defaults off per local repository. Existing review grants do not enable editing. Diagnostics and the optional vault work locally. A signed-in Desktop implementation passed on a synthetic repository. Live CLI validation is pending.
+> This unreleased build adds explicit Antigravity edits for one task or named plan alongside independent reviews and read-only delegation. External use defaults off per local repository. Existing review grants do not enable editing. Diagnostics and the optional vault work locally. The 0.1.7 Desktop trial completed a signed-in implementation on a synthetic repository. The interactive CLI trial used a simulated provider.
 
 ## Install in Codex
 
@@ -23,6 +23,12 @@ codex plugin add crossreview@crossreview
 ```
 
 Open a new Codex session in a disposable Git project with at least one commit and ask for `$crossreview doctor`. For external assignments, install the native Linux Antigravity CLI (agy 1.6.1), use its normal desktop sign-in, and make its trusted executable available on PATH. CrossReview recognizes the packaged `/usr/bin/agy` shim with `/usr/lib/antigravity-cli/agy`, or a native executable at a supported path such as `~/.local/bin/agy` or `/usr/local/bin/agy`. Install only one copy of CrossReview per profile.
+
+### Upgrading from 0.1.1
+
+Finish any active assignments and close **all** old Codex sessions, including CLI sessions. After updating, fully restart Codex Desktop and start new CLI sessions before assigning work. Even a status check in an old 0.1.1 session can mark a newer assignment as revoked. Any edits already made can remain on disk.
+
+Check `$crossreview status` in the intended repository. Confirm both permissions before the next handoff. Older approvals never grant editing automatically. Use an interactive client for approval prompts. `codex exec` can reject calls that need them.
 
 ## Try project memory
 
@@ -140,17 +146,17 @@ python3 -B tools/acceptance.py offline
 python3 -B tools/acceptance.py digest
 ```
 
-The acceptance suite uses synthetic repositories and a simulated provider. A passing run does not establish live provider or Desktop UI readiness. For a separate local marketplace build, run `python3 -B tools/build_plugin.py --marketplace-out dist/local` with a fresh destination. The generated developer marketplace uses the name `crossreview-local`.
+The offline suite uses synthetic repositories and a simulated provider. It includes a packaged edit and recovery after partial work. See the [personal release checklist](docs/validation/personal-release.md) for stock client evidence, limits and the separate evidence checker. For a separate local marketplace build, run `python3 -B tools/build_plugin.py --marketplace-out dist/local` with a fresh destination. The generated developer marketplace uses the name `crossreview-local`.
 
 ### Native validation
 
-A [signed-in Desktop trial](docs/validation/2026-12-23-writable-desktop-live.md) completed a writable shipping task with one prompt and no retries. Independent offline tests confirmed the fix. The [stock Codex synthetic checks](docs/validation/2026-12-23-writable-stock-codex.md) covered interactive CLI editing and interruption recovery with a simulated provider. Signed-in CLI validation and live recovery remain open and require separate authorization.
+A [signed-in Desktop trial](docs/validation/2026-12-23-writable-desktop-live.md) completed a writable shipping task with one prompt and no retries. Independent offline tests confirmed the fix. The [stock Codex synthetic checks](docs/validation/2026-12-23-writable-stock-codex.md) covered interactive CLI editing and interruption recovery with a simulated provider. The signed-in CLI trial was deliberately skipped. Recovery after a live interruption remains unverified. These observations apply to the build identified in each report.
 
 Run the native launch tests inside a network-disabled namespace. The offline suite uses synthetic ACP peers to check server version `1.6.1`, default mode, the requested model, usage updates and one-time permissions. The native candidate uses the selected checkout as both process and session working directory. Working-change selection compares Git index metadata and hashes raw candidate files when needed. Unrecognized index layouts or unmerged entries stop with `unsupported_index`. Submodule checks compare the recorded commit and checked-out HEAD. A changed gitlink or HEAD is unsupported, and edits inside a submodule at the same HEAD are outside the parent review. Untracked prompt inputs require explicit selection. Screening applies to selected material and cannot restrict what the CLI accesses.
 
 The [empty signed-in session](docs/validation/2026-12-23-empty-acp-session.md) used a disposable profile. The [subsequent synthetic review attempt](docs/validation/2026-12-23-synthetic-review.md) stopped after a usage notification, before sending a prompt. It produced no verdict and exhausted its authorization. The [native synthetic review](docs/validation/2026-12-23-native-synthetic-review.md) then completed one turn and found the intended shipping regression. At the time, CrossReview rejected the finding’s one-element evidence array. The updated rubric asks for a path string, and offline validation now accepts either that string or a one-element array containing the same exact path. A [signed-in repeat](docs/validation/2026-12-23-native-verdict-validation.md) returned the exact string and CrossReview accepted one major finding.
 
-In a [signed-in delegation](docs/validation/2026-12-23-native-delegation.md), Antigravity read two synthetic files and returned both random labels omitted from the prompt. CrossReview accepted the diagnosis and both source paths. Neither read triggered a permission request, so interactive permissions remain untested with the signed-in provider. Further live trials require fresh authorization. The operator preflight checks an anonymous ACP handshake only. Stock Desktop and CLI evidence for the packaged build is still required.
+In a [signed-in delegation](docs/validation/2026-12-23-native-delegation.md), Antigravity read two synthetic files and returned both random labels omitted from the prompt. CrossReview accepted the diagnosis and both source paths. Neither read triggered a permission request, so interactive permissions remain untested with the signed-in provider. Further live trials require fresh authorization. The operator preflight checks an anonymous ACP handshake only. The earlier review and investigation used an internal controller. They do not establish stock client coverage for those flows.
 
 ## License
 

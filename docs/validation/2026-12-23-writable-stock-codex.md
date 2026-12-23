@@ -4,6 +4,8 @@
 
 A fresh Desktop chat discovered the editing tools and refused an assignment that overlapped existing work. The interactive CLI completed a writable assignment against a simulated Antigravity process. No signed-in Antigravity turn or quota refresh was used.
 
+For the subsequent signed-in Desktop result, see the [shipping trial](2026-12-23-writable-desktop-live.md). The [current release checklist](personal-release.md) supersedes the pending items below.
+
 ## Installation
 
 Built the local marketplace with `tools/build_plugin.py`. Rehearsed the stock installer with a disposable profile, backed up 0.1.6, then upgraded the existing local marketplace and CrossReview cache using `codex plugin add` with networking disabled. The Codex configuration checksum was unchanged. All 31 files matched across the build, local marketplace and installed cache. No changes were made to Superpowers or Antigravity.
@@ -32,6 +34,6 @@ The test used a temporary home, an independent Git checkout and a copy of the in
 | Revocation | Editing-only disable retained review consent. Full disable revoked both. |
 | Noninteractive CLI | `codex exec` discovered the implementation schema but rejected MCP calls requiring interactive approval. Use an interactive client for this flow. |
 
-## Remaining release evidence
+## Remaining release evidence at the time of this check
 
 A scripted fixture verifies the protocol and the controller's observations. It cannot establish how a live model will choose tools, follow the assignment or account for usage. Keep the candidate unreleased pending separately authorized signed-in tests with synthetic repositories. Verify consent, actual edits, independent checks and recovery in the target clients. Keep the real vault and unrelated projects outside the trial.
