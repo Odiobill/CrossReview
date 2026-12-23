@@ -247,6 +247,7 @@ class PersonalIntegrationTests(SyntheticRuntime):
                 result = service.execute(host, self.job, self.ask, cancel)
                 self.assertEqual(len(checks), 2)
                 self.assertEqual(launches, [])
+                self.assertIs(result.metadata['possibly_disclosed'], False)
                 self.assertNotEqual(result.state, 'complete')
                 self.assertFalse(self.prompts())
 

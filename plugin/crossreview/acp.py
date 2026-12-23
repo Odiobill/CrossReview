@@ -68,47 +68,61 @@ class _Transport:
         if not poller.poll(math.ceil(self.remaining() * 1000)):
             raise Blocked('acp_timeout')
 
-    def send(self, message: Json) -> None:
+    def send(self, message: Json, *, before_write: Callable[[], None] | None = None) -> None:
         data = memoryview((json.dumps({'jsonrpc': '2.0', **message}) + '\n').encode())
         if len(data) > MAX_FRAME:
             raise Blocked('acp_oversized')
         try:
             while data:
                 self._wait(self.input, select.POLLOUT)
+                if before_write:
+                    before_write()
                 try:
                     data = data[os.write(self.input, data):]
+                    before_write = None
                 except BlockingIOError:
                     continue
         except OSError as exc:
             raise Blocked('acp_transport_failed') from exc
 
-    def receive(self) -> Json:
+    def frame_ready(self, *, wait: bool) -> bool:
         try:
             while True:
                 self.remaining()
-                newline = self.buffer.find(b'\n')
-                if newline >= 0:
-                    if newline + 1 > MAX_FRAME:
-                        raise Blocked('acp_oversized')
-                    frame = bytes(self.buffer[:newline])
-                    del self.buffer[:newline + 1]
-                    message = json.loads(frame, object_pairs_hook=_unique_object,
-                                         parse_constant=_invalid_constant)
-                    if not isinstance(message, dict) or message.get('jsonrpc') != '2.0':
-                        raise Blocked('acp_malformed')
-                    return message
+                if b'\n' in self.buffer:
+                    return True
                 if len(self.buffer) >= MAX_FRAME:
                     raise Blocked('acp_oversized')
-                self._wait(self.output, select.POLLIN)
+                if wait:
+                    self._wait(self.output, select.POLLIN)
                 try:
                     chunk = os.read(self.output, 65536)
                 except BlockingIOError:
-                    continue
+                    if wait:
+                        continue
+                    if self.buffer:
+                        raise Blocked('acp_incomplete')
+                    return False
                 if not chunk:
                     raise Blocked('acp_incomplete')
                 self.buffer.extend(chunk)
-        except (OSError, ValueError, UnicodeError) as exc:
+        except OSError as exc:
             raise Blocked('acp_malformed') from exc
+
+    def receive(self) -> Json:
+        self.frame_ready(wait=True)
+        newline = self.buffer.index(b'\n')
+        if newline + 1 > MAX_FRAME:
+            raise Blocked('acp_oversized')
+        frame = bytes(self.buffer[:newline])
+        del self.buffer[:newline + 1]
+        try:
+            message = json.loads(frame, object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
+        except (ValueError, UnicodeError) as exc:
+            raise Blocked('acp_malformed') from exc
+        if not isinstance(message, dict) or message.get('jsonrpc') != '2.0':
+            raise Blocked('acp_malformed')
+        return message
 
 
 def _authorization(authorized: Callable[[], bool]) -> None:
@@ -350,12 +364,34 @@ def run_turn(process: SessionProcess, destination: Destination, package: Package
         prompt = package.prompt.decode('utf-8')
     except UnicodeError as exc:
         raise Blocked('acp_malformed') from exc
+
+    def check_pending() -> None:
+        # Only command announcements may precede a personal prompt. Never
+        # wait on an incomplete announcement after checking authorization.
+        while transport.frame_ready(wait=False):
+            message = transport.receive()
+            params = message.get('params')
+            if (message.get('method') != 'session/update' or 'id' in message
+                    or 'error' in message or 'result' in message or not isinstance(params, dict)
+                    or params.get('sessionId') != session_id or not isinstance(params.get('update'), dict)):
+                raise Blocked('acp_malformed')
+            update = params['update']
+            for source in (message, params, update):
+                _personal_evidence(source)
+            if (update.get('sessionUpdate') != 'available_commands_update'
+                    or not isinstance(update.get('availableCommands'), list)):
+                raise Blocked('acp_malformed')
+            _authorization(authorized)
+
     _authorization(authorized)
+    if personal:
+        check_pending()
     if not mark_submitted():
         raise Blocked('submission_failed')
     _authorization(authorized)
     transport.send({'id': 3, 'method': 'session/prompt', 'params': {'sessionId': session_id,
-                    'prompt': [{'type': 'text', 'text': prompt}]}})
+                    'prompt': [{'type': 'text', 'text': prompt}]}},
+                   before_write=check_pending if personal else None)
     chunks = []
     size = 0
     reads = []

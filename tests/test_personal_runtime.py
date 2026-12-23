@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import resource
 import shutil
 import socket
 import subprocess
@@ -280,6 +281,69 @@ except Blocked as error:
                                         check=True, capture_output=True, text=True, timeout=5)
                 self.assertIn('unsafe_personal_runtime', result.stdout)
 
+    def test_rejected_writable_mount_survives_cleanup(self):
+        if isolation.confinement_status() != 'ready':
+            self.skipTest('requires Bubblewrap')
+        source = self.home / 'synthetic'
+        source.mkdir()
+        marker = source / 'marker'
+        marker.write_text('preserve')
+        root = Path('/tmp/crossreview-isolated')
+        probe = """
+import gc, sys, tempfile
+from pathlib import Path
+from unittest.mock import patch
+from crossreview import isolation
+from crossreview.contracts import Blocked
+root = Path(sys.argv[1])
+with patch.object(tempfile, 'mkdtemp', return_value=str(root)):
+    try:
+        with isolation._staging(personal=True) as staged:
+            print('staged')
+            isolation._check_profile_mounts(staged)
+    except Blocked as error:
+        print(error.code)
+gc.collect()
+"""
+        result = subprocess.run(['/usr/bin/bwrap', '--unshare-net', '--die-with-parent',
+                                 '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc',
+                                 '--tmpfs', '/tmp', '--perms', '0700', '--dir', root,
+                                 '--bind', source, root / 'nested', sys.executable, '-B', '-c', probe, root],
+                                capture_output=True, text=True, timeout=5)
+        self.assertTrue(marker.exists(), result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ['staged', 'unsafe_personal_runtime'])
+        self.assertEqual(marker.read_text(), 'preserve')
+
+    def test_profile_creation_collision_preserves_existing_directory(self):
+        with tempfile.TemporaryDirectory(dir='/tmp') as root:
+            profile = Path(root) / 'profile'
+            profile.mkdir()
+            marker = profile / 'marker'
+            marker.touch()
+            with patch.object(tempfile, 'mkdtemp', return_value=root), self.assertRaises(Blocked):
+                with isolation._staging(personal=True):
+                    self.fail('unexpected staging')
+            self.assertTrue(marker.exists())
+
+    def test_cleanup_refuses_replaced_staging_directories(self):
+        for name in ('', 'profile'):
+            with self.subTest(name=name), self.peer() as provider, self.track_staging() as roots:
+                def replace():
+                    target = roots[0] / name
+                    saved = roots[0].with_suffix('.saved')
+                    target.rename(saved)
+                    self.addCleanup(shutil.rmtree, saved, ignore_errors=True)
+                    target.mkdir(mode=0o700)
+                    (target / 'marker').write_text('preserve')
+                    return False
+
+                with self.assertRaises(Blocked):
+                    with provider.sandbox(package(), self.dest, replace):
+                        self.fail('unexpected launch')
+                self.addCleanup(shutil.rmtree, roots[0], ignore_errors=True)
+                self.assertTrue((roots[0] / name / 'marker').exists())
+
     def test_missing_mount_information_blocks_profile(self):
         original = Path.open
 
@@ -425,28 +489,37 @@ except Blocked as error:
             self.assertGreaterEqual(len(sealed), 2)
         self.assertFalse(roots[0].exists())
 
-    def test_personal_project_argument_limit(self):
-        files = {f'sub/file-{i}.py': b'ok' for i in range(2950)}
+    def check_project_count(self, files):
         code = PEER[:PEER.index('    assert shared')] + """
     assert json.loads(input())['method'] == 'initialize'
     count = sum(p.is_file() for p in project.rglob('*'))
     print(json.dumps(dict(jsonrpc='2.0', id=1, result=dict(files=count))), flush=True)
 """
-        with self.peer(code) as provider:
-            for visible in ({}, files):
-                with provider.sandbox(package(files=visible), self.dest, lambda: True) as process:
-                    transport = acp._Transport(process, time.monotonic() + 5)
-                    if visible:
-                        self.assertGreater(transport.input, 1023)
-                        self.assertGreater(transport.output, 1023)
-                    transport.send({'id': 1, 'method': 'initialize'})
-                    self.assertEqual(transport.receive()['result'], {'files': len(visible)})
-            longer = ['-B'] * 150 + isolation._provider_arguments()
+        with self.peer(code) as provider, provider.sandbox(package(files=files), self.dest, lambda: True) as process:
+            transport = acp._Transport(process, time.monotonic() + 5)
+            if len(files) > 1023:
+                self.assertGreater(transport.input, 1023)
+                self.assertGreater(transport.output, 1023)
+            transport.send({'id': 1, 'method': 'initialize'})
+            self.assertEqual(transport.receive()['result'], {'files': len(files)})
+
+    def test_personal_project_high_descriptors(self):
+        soft, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if soft != resource.RLIM_INFINITY and soft < 3000:
+            self.skipTest('2,950 project files require additional descriptors for the launch')
+        self.check_project_count({f'sub/file-{i}.py': b'ok' for i in range(2950)})
+
+    def test_personal_project_argument_limit(self):
+        self.check_project_count({})
+        files = {f'sub/file-{i}.py': b'ok' for i in range(2951)}
+        with self.peer() as provider:
+            # Exercise the command budget without requiring thousands of memfds.
+            sample = {f'sub/file-{i}.py': b'ok' for i in range(200)}
+            longer = ['-B'] * 8400 + isolation._provider_arguments()
             with (patch.object(isolation, '_provider_arguments', return_value=longer),
                   self.assertRaisesRegex(Blocked, 'personal_project_too_large')):
-                with provider.sandbox(package(files=files), self.dest, self.fail):
+                with provider.sandbox(package(files=sample), self.dest, self.fail):
                     self.fail('unexpected launch')
-            files['one-more.py'] = b'over'
             with self.assertRaisesRegex(Blocked, 'personal_project_too_large'):
                 with provider.sandbox(package(files=files), self.dest, self.fail):
                     self.fail('unexpected launch')

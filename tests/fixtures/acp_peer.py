@@ -1,5 +1,6 @@
 """Offline scripted ACP peer. No provider, Git or network access."""
 import json
+import os
 import sys
 import time
 
@@ -78,8 +79,21 @@ def run(mode="normal"):
     phase, _, case = mode.partition(":")
     if phase in ("pre", "update"):
         metadata["configOptions"] = options + selections[case if phase == "pre" else "split"]
-    result(request, envelope=paid if mode == "session_envelope" else None, sessionId="session", models={
+    session = dict(sessionId="session", models={
         "currentModelId": "wrong" if mode == "model" else "gemini-4-neon-high"}, **metadata)
+    if phase == "queued":
+        update = {
+            "paid": dict(sessionUpdate="settings_update", **paid),
+            "model": dict(sessionUpdate="current_model_update", currentModelId="other"),
+            "ambiguous": dict(sessionUpdate="current_model_update"),
+            "commands": dict(sessionUpdate="available_commands_update", availableCommands=[]),
+        }[case]
+        response = dict(jsonrpc="2.0", id=2, result=session)
+        notification = dict(jsonrpc="2.0", method="session/update",
+                            params=dict(sessionId="session", update=update))
+        os.write(1, (json.dumps(response) + "\n" + json.dumps(notification) + "\n").encode())
+    else:
+        result(request, envelope=paid if mode == "session_envelope" else None, **session)
     if mode == "blocked_write":
         time.sleep(10)
         return

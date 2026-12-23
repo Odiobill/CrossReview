@@ -303,11 +303,8 @@ class Service:
         def authorized():
             return current() and matches() and current()
 
-        def authorize_launch():
-            if not authorized():
-                return False
+        def record_launch():
             metadata['possibly_disclosed'] = True
-            return True
 
         def submitted():
             nonlocal stage
@@ -319,7 +316,7 @@ class Service:
         try:
             if not authorized():
                 raise Blocked('authorization_withdrawn')
-            launch = LaunchAuthorization(authorize_launch, current)
+            launch = LaunchAuthorization(authorized, current, record_launch)
             with self.sandbox(package, grant.dest, launch) as process, _watch(process, current):
                 reply = self.turn(process, grant.dest, package, authorized, submitted, heartbeat=current)
             if reply.model != grant.dest.model:

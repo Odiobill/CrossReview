@@ -1,6 +1,7 @@
 from contextlib import contextmanager
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import time
@@ -72,6 +73,28 @@ class IsolationTests(unittest.TestCase):
                         if option in ('--bind', '--ro-bind', '--dev-bind')]
         for source in bind_sources:
             self.assertFalse(source.is_relative_to(Path.home()))
+
+    def test_stderr_thread_failure_reaps_spawned_child(self):
+        children = []
+        popen = subprocess.Popen
+
+        def spawn(*args, **kwargs):
+            child = popen(*args, **kwargs)
+            children.append(child)
+            return child
+
+        try:
+            with (patch('subprocess.Popen', spawn),
+                  patch('threading.Thread.start', side_effect=RuntimeError('cannot start thread')),
+                  self.assertRaises((Blocked, RuntimeError))):
+                _start(['/usr/bin/sleep', '60'], Path('/tmp'))
+            child, = children
+            self.assertIsNotNone(child.returncode)
+            self.assertTrue(all(pipe.closed for pipe in (child.stdin, child.stdout, child.stderr)))
+        finally:
+            for child in children:
+                with child:
+                    child.kill()
 
     def test_descendant_shutdown(self):
         with tempfile.TemporaryDirectory() as name:

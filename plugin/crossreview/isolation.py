@@ -131,21 +131,25 @@ class SessionProcess:
         return self.process.poll()
 
     def shutdown(self) -> None:
-        # Kill the group even if its original leader has already exited.
-        for sig in (signal.SIGTERM, signal.SIGKILL):
-            try:
-                os.killpg(self.process.pid, sig)
-            except ProcessLookupError:
-                break
-            if sig == signal.SIGTERM:
-                try:
-                    self.process.wait(timeout=0.5)
-                except subprocess.TimeoutExpired:
-                    pass
-        self.process.wait(timeout=2)
+        _terminate(self.process)
         self.stdin.close()
         self.stdout.close()
         self._drain.join(timeout=1)
+
+
+def _terminate(process: subprocess.Popen) -> None:
+    # Kill the group even if its original leader has already exited.
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(process.pid, sig)
+        except ProcessLookupError:
+            break
+        if sig == signal.SIGTERM:
+            try:
+                process.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                pass
+    process.wait(timeout=2)
 
 
 def _command(executable: str, root: Path, binary: Path, args: list[str],
@@ -190,9 +194,54 @@ def _start(command: list[str], root: Path, *, pass_fds: tuple[int, ...] = ()) ->
             while stream.read(4096):
                 pass
 
-    drain = threading.Thread(target=discard, daemon=True)
-    drain.start()
-    return SessionProcess(process, Path('/project'), root, process.stdin, process.stdout, drain)
+    try:
+        drain = threading.Thread(target=discard, daemon=True)
+        session = SessionProcess(process, Path('/project'), root, process.stdin, process.stdout, drain)
+        drain.start()
+        return session
+    except BaseException as exc:
+        # No session has reached the caller's shutdown handler yet.
+        with process:
+            _terminate(process)
+        if isinstance(exc, (OSError, RuntimeError)):
+            raise Blocked('confinement_startup_failed') from exc
+        raise
+
+
+_DIRECTORY = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+
+
+def _mount_id(fd: int) -> int:
+    # A same-device bind has its own mount ID. Check the descriptor we
+    # actually traverse, even if a mount appeared after the launch checks.
+    with Path(f'/proc/self/fdinfo/{fd}').open('rb') as info:
+        for line in info:
+            if line.startswith(b'mnt_id:'):
+                return int(line.split(b':', 1)[1])
+    raise Blocked('unsafe_personal_runtime')
+
+
+def _empty_directory(fd: int, mount: int, profile: int | None = None) -> None:
+    if _mount_id(fd) != mount:
+        raise Blocked('unsafe_personal_runtime')
+    # Anonymous project materialization leaves read-only directories.
+    if not os.fstat(fd).st_mode & stat.S_IWUSR:
+        os.fchmod(fd, 0o700)
+    for name in os.listdir(fd):
+        info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        if not stat.S_ISDIR(info.st_mode):
+            os.unlink(name, dir_fd=fd)
+            continue
+        if name == 'profile' and profile is not None and not os.path.samestat(info, os.fstat(profile)):
+            raise Blocked('unsafe_personal_runtime')
+        child = os.open(name, _DIRECTORY, dir_fd=fd)
+        try:
+            if not os.path.samestat(info, os.fstat(child)):
+                raise Blocked('unsafe_personal_runtime')
+            _empty_directory(child, mount)
+            os.rmdir(name, dir_fd=fd)
+        finally:
+            os.close(child)
 
 
 @contextmanager
@@ -204,19 +253,41 @@ def _staging(*, personal: bool = False):
                 or (temp.st_mode & 0o022 and not temp.st_mode & stat.S_ISVTX)
                 or _in_repository(_TEMP)):
             raise Blocked('unsafe_personal_runtime')
-    with tempfile.TemporaryDirectory(prefix='crossreview-', dir=_TEMP if personal else None) as name:
-        root = Path(name)
+    # No TemporaryDirectory finalizer may retry recursive deletion after a refusal.
+    with ExitStack() as stack:
+        parent = _TEMP if personal else Path(tempfile.gettempdir())
+        base = os.open(parent, os.O_PATH | os.O_DIRECTORY)
+        stack.callback(os.close, base)
+        mount = _mount_id(base)
+        root = Path(tempfile.mkdtemp(prefix='crossreview-', dir=parent))
+        directory = os.open(root.name, _DIRECTORY, dir_fd=base)
+        stack.callback(os.close, directory)
+        if _mount_id(directory) != mount:
+            raise Blocked('unsafe_personal_runtime')
+        profile = None
         try:
-            (root / 'settings.json').write_text(json.dumps(settings()), encoding='utf-8')
-            (root / 'settings.json').chmod(0o400)
+            if personal:
+                try:
+                    os.mkdir('profile', mode=0o700, dir_fd=directory)
+                except FileExistsError as exc:
+                    raise Blocked('unsafe_personal_runtime') from exc
+                profile = os.open('profile', _DIRECTORY, dir_fd=directory)
+                stack.callback(os.close, profile)
+            policy = os.open('settings.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400, dir_fd=directory)
+            with os.fdopen(policy, 'w', encoding='utf-8') as stream:
+                json.dump(settings(), stream)
             yield root
         finally:
-            # materialize makes directories owner-read-only. Restore only our own view.
-            project = root / 'project'
-            if not personal and not project.is_symlink():
-                for path in [project, *project.rglob('*')]:
-                    if not path.is_symlink() and path.is_dir():
-                        path.chmod(0o700)
+            try:
+                entry = os.stat(root.name, dir_fd=base, follow_symlinks=False)
+                if not os.path.samestat(entry, os.fstat(directory)):
+                    raise Blocked('unsafe_personal_runtime')
+                # If profile creation failed, no subtree belongs to this launch.
+                if not personal or profile is not None:
+                    _empty_directory(directory, mount, profile)
+                os.rmdir(root.name, dir_fd=base)
+            except (OSError, ValueError) as exc:
+                raise Blocked('unsafe_personal_runtime') from exc
 
 
 _BWRAP = '/usr/bin/bwrap'
@@ -266,7 +337,6 @@ def _personal_mounts(stack: ExitStack, personal: _PersonalRuntime, expected: tup
             or root.is_relative_to(personal.bus.parent)):
         raise Blocked('unsafe_personal_runtime')
     profile = root / 'profile'
-    profile.mkdir(mode=0o700)
     hosts = root / 'hosts'
     with hosts.open('xb') as stream:
         stream.write(b'127.0.0.1 localhost\n::1 localhost\n')
@@ -341,9 +411,14 @@ class LaunchAuthorization:
     """Full dispatch authorization and a final bounded grant/cancellation check."""
     authorize: Callable[[], bool]
     current: Callable[[], bool]
+    on_launch: Callable[[], None] | None = None
 
-    def __call__(self) -> bool:
-        return self.authorize()
+    def __call__(self, *, final: bool = False) -> bool:
+        if not (self.current if final else self.authorize)():
+            return False
+        if self.on_launch:
+            self.on_launch()
+        return True
 
 
 @contextmanager
@@ -373,14 +448,15 @@ def _confined(package: Package, binary: Path, args: list[str], authorized: Calla
                         raise Blocked('personal_runtime_changed')
 
                 check_staged()
-                if not authorized():
+                launch = authorized if isinstance(authorized, LaunchAuthorization) else LaunchAuthorization(
+                    authorized, authorized)
+                if not launch.authorize():
                     raise Blocked('authorization_withdrawn')
                 _check_profile_mounts(root)
                 if personal.inspect() != expected:
                     raise Blocked('personal_runtime_changed')
                 check_staged()
-                current = authorized.current if isinstance(authorized, LaunchAuthorization) else authorized
-                if not current():
+                if not launch(final=True):
                     raise Blocked('authorization_withdrawn')
                 session = _start(command, root, pass_fds=pass_fds)
             else:

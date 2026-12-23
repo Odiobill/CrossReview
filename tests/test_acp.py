@@ -1,3 +1,5 @@
+import json
+import os
 import subprocess
 import sys
 import unittest
@@ -45,6 +47,62 @@ class ACPTest(unittest.TestCase):
                 with self.assertRaises(Blocked):
                     self.execute(mode, account=None, submitted=lambda: not submitted.append(True))
                 self.assertEqual(submitted, [] if mode in before else [True])
+
+    def test_personal_updates_coalesced_with_session_precede_submission(self):
+        for case in ("paid", "model", "ambiguous"):
+            submitted = []
+            with self.subTest(case=case):
+                with self.assertRaises(Blocked):
+                    self.execute("queued:" + case, account=None, submitted=lambda: not submitted.append(True))
+                self.assertEqual(submitted, [])
+        self.assertEqual(self.execute("queued:commands", account=None).text, "first second")
+
+    def test_personal_checks_pipe_before_marking_and_sending_prompt(self):
+        for when in ("authorization", "submission", "partial"):
+            with self.subTest(when=when):
+                incoming, writer = os.pipe()
+                reader, outgoing = os.pipe()
+                self.addCleanup(os.close, writer)
+                self.addCleanup(os.close, reader)
+                process = SimpleNamespace(stdin=self.enterContext(os.fdopen(outgoing, "wb")),
+                                          stdout=self.enterContext(os.fdopen(incoming, "rb")), root=Path("/project"))
+
+                def queue(**message):
+                    os.write(writer, (json.dumps(dict(jsonrpc="2.0", **message)) + "\n").encode())
+
+                queue(id=1, result=dict(protocolVersion=1, agentInfo=dict(name="Antigravity ACP Server",
+                                                                          version="1.6.1")))
+                queue(id=2, result=dict(sessionId="one", models=dict(currentModelId="gemini-4-neon-high"),
+                                        modes=dict(currentModeId="default")))
+                submitted = []
+                checks = []
+
+                def contradict():
+                    queue(method="session/update", params=dict(sessionId="one", update=dict(
+                        sessionUpdate="settings_update", useG1Credits=True)))
+
+                def authorize():
+                    checks.append(True)
+                    if len(checks) == 2:
+                        if when == "authorization":
+                            contradict()
+                        elif when == "partial":
+                            os.write(writer, b'{"jsonrpc":')
+                    return True
+
+                def mark():
+                    submitted.append(True)
+                    if when == "submission":
+                        contradict()
+                    return True
+
+                reason = "acp_incomplete" if when == "partial" else "credit_overages_enabled"
+                with self.assertRaisesRegex(Blocked, reason):
+                    run_turn(process, Destination("antigravity", None, "gemini-4-neon-high"),
+                             Package(b"review", {}, "", "", {}), authorize, mark, 2)
+                self.assertEqual(submitted, [True] if when == "submission" else [])
+                os.set_blocking(reader, False)
+                self.assertNotIn(b"session/prompt", os.read(reader, 4096))
 
     def test_personal_response_and_permission_metadata(self):
         before = ("init_envelope", "session_envelope")
