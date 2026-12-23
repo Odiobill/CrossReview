@@ -76,15 +76,8 @@ def personal_status(reasons: tuple[str, ...] = ()) -> ProviderStatus:
 
 
 def settings() -> Json:
-    """Return session-only settings for a disposable isolated CLI profile."""
-    return {
-        'useG1Credits': False,
-        'agentMode': '',
-        'allowNonWorkspaceAccess': False,
-        'toolPermission': 'strict',
-        'permissions': {'deny': ['command(*)', 'unsandboxed(*)', 'write_file(*)',
-                                 'mcp(*)', 'read_url(*)', 'execute_url(*)', 'download_url(*)']},
-    }
+    """Request paid fallback off without changing native tool policy."""
+    return {'useG1Credits': False}
 
 
 def inspect_provider(probe: Callable[[str], Json] | None = None) -> ProviderStatus:

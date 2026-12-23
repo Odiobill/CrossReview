@@ -35,12 +35,6 @@ class ProviderTests(unittest.TestCase):
         with self.assertRaises(Blocked):
             require_ready(status)
 
-    def test_restrictive_settings(self):
-        policy = settings()
-        self.assertIs(policy['useG1Credits'], False)
-        self.assertEqual(policy['agentMode'], '')
-        self.assertIs(policy['allowNonWorkspaceAccess'], False)
-        self.assertEqual(policy['toolPermission'], 'strict')
-        self.assertEqual(set(policy['permissions']['deny']), {'command(*)',
-                         'unsandboxed(*)', 'write_file(*)', 'mcp(*)', 'read_url(*)',
-                         'execute_url(*)', 'download_url(*)'})
+    def test_only_paid_fallback_is_overridden(self):
+        self.assertEqual(settings(), {'useG1Credits': False})
+        self.assertIs(settings()['useG1Credits'], False)

@@ -65,7 +65,7 @@ def _watch(process, current):
             try:
                 process.shutdown()
             except Exception:
-                # The sandbox also performs bounded cleanup on context exit.
+                # The session also performs bounded cleanup on context exit.
                 pass
             break
 
@@ -92,7 +92,7 @@ class Service:
         if self._production:
             provider = PersonalProvider()
         self.inspect = provider.inspect_provider
-        self.sandbox = provider.sandbox
+        self.launch = provider.launch
         self.turn = provider.run_turn
 
     def _authorize(self, host, repo, dest, assignment, ask, cancel, manual=False):
@@ -279,8 +279,8 @@ class Service:
         metadata = dict(base=snapshot.base, head=snapshot.head, provider=grant.dest.provider,
                         input_fingerprint=snapshot.fingerprint,
                         model=grant.dest.model, worktree_id=job.worktree_id,
-                        package_digest=package.digest, digest_scope='prompt, manifest and diff',
-                        excluded=package.manifest['excluded'], possibly_disclosed=False)
+                        package_digest=package.digest, digest_scope='selected prompt',
+                        possibly_disclosed=False)
 
         # The monitor can detect lost readiness first and shut down the provider.
         # Keep its reasons even if the turn then reports only a transport failure.
@@ -317,11 +317,11 @@ class Service:
             if not authorized():
                 raise Blocked('authorization_withdrawn')
             launch = LaunchAuthorization(authorized, current, record_launch)
-            with self.sandbox(package, grant.dest, launch) as process, _watch(process, current):
+            with self.launch(snapshot.repo.root, grant.dest, launch) as process, _watch(process, current):
                 reply = self.turn(process, grant.dest, package, authorized, submitted, heartbeat=current)
             if reply.model != grant.dest.model:
                 raise Blocked('model_mismatch')
-            result = assess(job, reply, set(package.files) | set(snapshot.before))
+            result = assess(job, reply, snapshot.tracked | package.files.keys() | snapshot.before.keys())
             if result.state != 'complete':
                 raise Blocked('invalid_response')
             accepted = dict(metadata, report_digest=sha256(reply.text.encode()).hexdigest(),

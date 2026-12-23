@@ -15,7 +15,7 @@ print(json.dumps({
     'project_files': sorted(path.name for path in Path('/project').iterdir()),
     'can_write': write('/project/new.txt'),
     'can_read_private': Path(sys.argv[1]).exists(),
-    'settings_write': write('/home/session/settings.json'),
+    'network': any(line.split(':')[0].strip() != 'lo' for line in Path('/proc/net/dev').read_text().splitlines()[2:]),
     'git_visible': Path('/project/.git').exists(),
     'scratch_write': write('/tmp/scratch.txt'),
 }), flush=True)

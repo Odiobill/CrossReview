@@ -1,17 +1,15 @@
-"""Screen and stage the frozen, eligible disclosure for one assignment."""
+"""Screen only the material included in the assignment prompt."""
 
-from collections import Counter
 from dataclasses import asdict, dataclass
 import hashlib
 import json
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 import re
 from types import MappingProxyType
 from typing import Mapping
 
 from .contracts import Assignment, Blocked
-from .repository import git
-from .snapshot import Snapshot, _blob, _tree
+from .snapshot import Snapshot
 from .verdicts import rubric
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
@@ -29,8 +27,6 @@ class Package:
     prompt: bytes
     files: Mapping[str, bytes]
     digest: str
-    diff_digest: str
-    manifest: dict
 
 
 def _hash(data: bytes) -> str:
@@ -123,80 +119,10 @@ def prepare(snapshot: Snapshot, job: Assignment) -> Package:
     metadata = _text(snapshot.commit_metadata, MAX_PACKAGE_BYTES)
     files = dict(snapshot.files)
     files.update(snapshot.artifacts)
-    exclusions = {}
-    if job.target_mode != 'draft':
-        tree = _tree(snapshot.repo, snapshot.base if job.target_mode == 'working' else snapshot.head)
-        for name, (mode, oid) in sorted(tree.items()):
-            if name in files or name in before:
-                continue
-            reason = _path(name)
-            if reason:
-                exclusions[name] = reason
-                continue
-            if mode not in ('100644', '100755'):
-                raise Blocked('unsupported_disclosure')
-            if int(git(snapshot.repo.root, 'cat-file', '-s', oid)) > MAX_FILE_BYTES:
-                exclusions[name] = 'size_limit'
-                continue
-            value = _blob(snapshot.repo, tree, name)[0]
-            try:
-                _text(value)
-            except Blocked as exc:
-                if exc.code != 'unsupported_disclosure':
-                    raise
-                exclusions[name] = 'unsupported_data'
-                continue
-            files[name] = value
-            if len(files) > MAX_PACKAGE_FILES or sum(map(len, files.values())) > MAX_PACKAGE_BYTES:
-                raise Blocked('disclosure_too_large')
-    for name in files:
-        if any('/'.join(name.split('/')[:index]) in files for index in range(1, len(name.split('/')))):
-            raise Blocked('conflicting_material')
-    manifest = {'files': {name: _hash(data) for name, data in sorted(files.items())},
-                'excluded': exclusions}
-    public_manifest = {**manifest, 'excluded': Counter(exclusions.values())}
+    if len(files) > MAX_PACKAGE_FILES:
+        raise Blocked('disclosure_too_large')
     prompt = _json({'assignment': details, 'base': snapshot.base, 'head': snapshot.head,
                     'commits': snapshot.commits, 'commit_metadata': metadata, 'diff': diff,
-                    'before': before, 'artifacts': artifacts, 'manifest': public_manifest, 'rubric': rubric(job)})
+                    'before': before, 'files': changed, 'artifacts': artifacts, 'rubric': rubric(job)})
     _text(prompt, MAX_PACKAGE_BYTES)
-    if len(files) > MAX_PACKAGE_FILES or len(prompt) + sum(map(len, files.values())) > MAX_PACKAGE_BYTES:
-        raise Blocked('disclosure_too_large')
-    diff_digest = _hash(snapshot.diff)
-    digest = _hash(_json({'prompt': _hash(prompt), 'manifest': manifest, 'diff': diff_digest}))
-    return Package(prompt, MappingProxyType(files), digest, diff_digest, manifest)
-
-
-def verify_package(package: Package) -> None:
-    """Revalidate the frozen bytes and relative paths before either staging method."""
-    if (len(package.files) > MAX_PACKAGE_FILES
-            or len(package.prompt) + sum(map(len, package.files.values())) > MAX_PACKAGE_BYTES):
-        raise Blocked('disclosure_too_large')
-    _text(package.prompt, MAX_PACKAGE_BYTES)
-    expected = {name: _hash(data) for name, data in sorted(package.files.items())}
-    if (expected != package.manifest['files'] or package.digest != _hash(_json({
-            'prompt': _hash(package.prompt), 'manifest': package.manifest, 'diff': package.diff_digest}))):
-        raise Blocked('package_changed')
-    _required(package.files)
-    for name in package.files:
-        if any(str(parent) in package.files for parent in PurePosixPath(name).parents):
-            raise Blocked('conflicting_material')
-
-
-def materialize(package: Package, directory: Path) -> Path:
-    """Create a fresh private directory without reopening source paths."""
-    verify_package(package)
-    try:
-        directory.mkdir(mode=0o700)
-        for name, data in sorted(package.files.items()):
-            path = directory / name
-            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            with path.open('xb') as stream:
-                stream.write(data)
-            path.chmod(0o400)
-        for path in sorted(directory.rglob('*'), reverse=True):
-            if path.is_dir():
-                path.chmod(0o500)
-        directory.chmod(0o500)
-    except OSError as exc:
-        raise Blocked('staging_failed') from exc
-    return directory
+    return Package(prompt, MappingProxyType(files), _hash(prompt))

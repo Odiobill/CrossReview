@@ -1,4 +1,4 @@
-"""Perform one bounded ACP review through a confined stdio session."""
+"""Perform one bounded ACP review through a stdio session."""
 
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -18,7 +18,7 @@ from .contracts import Blocked, Json
 from .isolation import SessionProcess
 from .provider import (MODEL, PERSONAL_VERSION, Destination, ProviderStatus, diagnostic_binary,
                        personal_destination, personal_status, require_ready)
-from .screen import Package, _hash, _json
+from .screen import Package
 
 MAX_FRAME = 40 * 1024 * 1024
 MAX_REPLY = 1024 * 1024
@@ -62,7 +62,6 @@ class _Transport:
         return remaining
 
     def _wait(self, fd: int, events: int) -> None:
-        # Project memfds can put both ACP pipes above select's descriptor limit.
         poller = select.poll()
         poller.register(fd, events)
         if not poller.poll(math.ceil(self.remaining() * 1000)):
@@ -255,18 +254,15 @@ def _personal_evidence(result: Json, *, initialize: bool = False) -> None:
 
 
 @contextmanager
-def _anonymous(binary: Path, timeout_s: float, check: isolation.ConfinementCheck | None = None,
-               *, personal: bool = False):
+def _anonymous(binary: Path, timeout_s: float, check: isolation.ConfinementCheck | None = None):
     """Initialize an empty, offline ACP view shared with operator preflight."""
     deadline = time.monotonic() + min(timeout_s, 10)
-    manifest, diff, prompt = {'files': {}, 'excluded': {}}, _hash(b''), b''
-    digest = _hash(_json({'prompt': _hash(prompt), 'manifest': manifest, 'diff': diff}))
-    package = Package(prompt, {}, digest, diff, manifest)
-    with isolation._confined(package, binary, isolation._provider_arguments(), lambda: True, check=check) as child:
+    args = isolation._provider_arguments() + ['--disable-telemetry']
+    with isolation._confined(binary, args, check=check) as child:
         transport = _Transport(child, deadline)
         transport.send({'id': 1, 'method': 'initialize', 'params': {'protocolVersion': 1,
                         'clientCapabilities': {}}})
-        result = _result(transport.receive(), 1, personal=personal)
+        result = _result(transport.receive(), 1, personal=False)
         _require_protocol_version(result)
         version = _agent_version(result)
         transport.remaining()
@@ -486,7 +482,6 @@ class PersonalProvider:
         if candidate is not None:
             try:
                 self._expected = candidate.inspect()
-                isolation._check_profile_mounts()
             except Blocked as error:
                 self._blocked = error.code
             except (OSError, RuntimeError, ValueError):
@@ -512,13 +507,17 @@ class PersonalProvider:
         return personal_status()
 
     @contextmanager
-    def sandbox(self, package: Package, destination: Destination, authorized: Callable[[], bool]):
+    def launch(self, root: Path, destination: Destination, authorized: Callable[[], bool]):
         if require_ready(self.inspect_provider()) != destination or self._candidate is None:
             raise Blocked('provider_not_ready')
-        binary = self._candidate.binary
-        with _anonymous(binary, 2, personal=True):
-            pass
+        command = [str(self._candidate.binary), *isolation._provider_arguments()]
+        launch = authorized if isinstance(authorized, isolation.LaunchAuthorization) else (
+            isolation.LaunchAuthorization(authorized, authorized))
+        _authorization(launch.authorize)
         require_ready(self.inspect_provider())
-        with isolation._confined(package, binary, isolation._provider_arguments(), authorized,
-                                 personal=self._candidate, expected=self._expected) as process:
+        _authorization(launch.confirm)
+        process = isolation._start(command, root, native=True)
+        try:
             yield process
+        finally:
+            process.shutdown()

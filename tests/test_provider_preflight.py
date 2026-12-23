@@ -69,7 +69,7 @@ class PreflightTests(unittest.TestCase):
                 self.assertEqual(result['anonymous_handshake'], 'passed' if mode == 'good' else 'failed')
                 self.assertTrue(result['release_blocked'])
                 self.assertNotIn('SECRET', json.dumps(result))
-                self.assertEqual(launch.call_args.args[0].files, {})
+                self.assertEqual(launch.call_args.args[0], Path(sys.executable).resolve())
                 if mode == 'good':
                     self.assertEqual(result['cli_version'], '1.5.30')
 

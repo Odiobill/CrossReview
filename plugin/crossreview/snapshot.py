@@ -37,6 +37,7 @@ class Snapshot:
     fingerprint: str
     modes: dict[str, str]
     before_modes: dict[str, str]
+    tracked: frozenset[str]
 
 
 def _path(name: str) -> tuple[str, ...]:
@@ -130,25 +131,50 @@ def freeze(repo: Repo, job: Assignment) -> Snapshot:
         base = bases[0]
     if base:
         git(repo.root, 'merge-base', '--is-ancestor', base, head)
-    prior = _tree(repo, base) if base else {}
-    current = _tree(repo, head)
-    changed = {name for name in prior.keys() | current.keys() if prior.get(name) != current.get(name)} if base else set()
-    if job.target_mode == 'working':
-        tracked = {os.fsdecode(name) for name in git(repo.root, 'ls-files', '-z').split(b'\0') if name}
-        changed |= tracked | prior.keys()
-        if set(job.untracked_paths) & tracked:
-            raise Blocked('invalid_scope')
+    prior = _tree(repo, base) if base and job.target_mode != 'draft' else {}
     context = set(job.context_paths)
+    untracked = set(job.untracked_paths)
+    changed = set()
+    if job.target_mode == 'working':
+        # Git reconciles stat-only changes before reporting paths. Read actual
+        # working bytes below, including edits normally hidden by index hints.
+        names = git(repo.root, 'diff', '--name-only', '--no-renames', '-z', base, '--')
+        changed = {os.fsdecode(name) for name in names.split(b'\0') if name} | untracked
+        entries = git(repo.root, 'ls-files', '-v', '--stage', '-z').split(b'\0')
+        tracked = set()
+        sparse = {}
+        for entry in entries:
+            if not entry:
+                continue
+            metadata, path = entry.split(b'\t', 1)
+            flag, name = metadata[:1], os.fsdecode(path)
+            tracked.add(name)
+            if flag.upper() == b'S' and not os.path.lexists(repo.root / name):
+                # An omitted sparse path has its index value, even if the
+                # index or HEAD differs from the requested comparison base.
+                _, mode, oid, stage = metadata.decode('ascii').split()
+                if stage != '0':
+                    raise Blocked('unsupported_file')
+                sparse[name] = (mode, oid)
+                if sparse[name] != prior.get(name):
+                    changed.add(name)
+            elif flag.islower() or flag == b'S':
+                changed.add(name)
+        if untracked & tracked or context - tracked - untracked:
+            raise Blocked('invalid_scope')
+    else:
+        if untracked:
+            raise Blocked('invalid_scope')
+        current = _tree(repo, head)
+        tracked = set(current)
+        if job.target_mode == 'committed' and base:
+            changed = {name for name in prior.keys() | current.keys() if prior.get(name) != current.get(name)}
     artifacts = set(job.artifact_paths) | set(roles.values())
     if job.target_mode == 'draft':
-        changed = set()
         artifacts |= context
         context = set()
         if not artifacts:
             raise Blocked('missing_material')
-    if job.untracked_paths and job.target_mode != 'working':
-        raise Blocked('invalid_scope')
-    changed |= set(job.untracked_paths)
     if len(changed | context | artifacts) > MAX_FILES:
         raise Blocked('snapshot_too_large')
     files, before, material, modes, before_modes = {}, {}, {}, {}, {}
@@ -161,18 +187,14 @@ def freeze(repo: Repo, job: Assignment) -> Snapshot:
             artifact = _read(repo, name)
             material[name] = artifact[0]
             total += len(artifact[0])
-        if job.target_mode == 'draft':
-            new = None
-        elif job.target_mode == 'working' and name not in tracked | context | artifacts | set(job.untracked_paths):
-            new = None
-        elif job.target_mode == 'working':
-            new = _read(repo, name, missing=name in changed and name not in artifacts and name not in context and name not in job.untracked_paths)
-            if name in current:
-                _path(name)
-                if current[name][0] not in ('100644', '100755'):
-                    raise Blocked('unsupported_file')
-        else:
-            new = _blob(repo, current, name) if name in changed | context else None
+        new = None
+        if job.target_mode == 'working':
+            if name in sparse:
+                new = _blob(repo, sparse, name)
+            elif name in tracked or name in untracked:
+                new = _read(repo, name, missing=name not in context and name not in untracked)
+        elif name in changed or name in context:
+            new = _blob(repo, current, name)
         if name in context and new is None:
             raise Blocked('missing_material')
         if name in changed and old != new:
@@ -215,7 +237,8 @@ def freeze(repo: Repo, job: Assignment) -> Snapshot:
         for name, value in sorted(mapping.items()):
             path = os.fsencode(name)
             digest.update(len(path).to_bytes(8, 'big') + path + len(value).to_bytes(8, 'big') + value)
-    return Snapshot(repo, job, base, head, files, material, before, bytes(diff), commits, metadata, digest.hexdigest(), modes, before_modes)
+    return Snapshot(repo, job, base, head, files, material, before, bytes(diff), commits, metadata,
+                    digest.hexdigest(), modes, before_modes, frozenset(tracked))
 
 
 def unchanged(snapshot: Snapshot) -> bool:

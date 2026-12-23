@@ -40,7 +40,7 @@ class Provider:
         return self.status
 
     @contextmanager
-    def sandbox(self, package, destination, authorized):
+    def launch(self, root, destination, authorized):
         if not authorized():
             raise Blocked('authorization_withdrawn')
         yield self

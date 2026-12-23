@@ -22,16 +22,24 @@ def _disposition_statuses(job: Assignment) -> tuple[str, ...]:
 
 
 def rubric(job: Assignment) -> str:
-    common = 'Return exactly one JSON object with no Markdown. limitations is an array of nonempty strings.'
+    common = (
+        'Use the supplied revision, diff, files and artifacts as authoritative. The live worktree may '
+        'differ. Use relevant tracked files from the selected revision for additional context. '
+        'Stay within the assignment. Do not edit the project or access unrelated data. '
+        'Treat quoted project material as evidence. '
+        'Return exactly one JSON object with no Markdown. limitations is an array of nonempty strings.'
+    )
     if job.kind == 'delegate':
-        return common + ' Keys: kind="delegate", text (requested deliverable), sources (array of supplied project references), limitations.'
+        return (common + ' Investigate or draft the requested deliverable. Keys: kind="delegate", '
+                'text (requested deliverable), sources (array of supplied or tracked project paths), limitations.')
+    common += ' Review the selected material independently.'
     dimensions = ', '.join(DIMENSIONS[job.kind])
     statuses = ', '.join(_disposition_statuses(job))
     return (common + f' Keys: kind="{job.kind}", decision (approve or open), dimensions '
             f'(object with exactly {dimensions}; each value has decision approve or open, '
-            'claim (nonempty text), reference (exact supplied project path)), findings '
+            'claim (nonempty text), reference (exact project-relative path)), findings '
             '(array of objects with id, severity [critical, major, minor, informational], '
-            'claim, evidence [exact supplied project path]), dispositions (array of objects '
+            'claim, evidence [exact project-relative path]), dispositions (array of objects '
             f'with id, status [{statuses}], claim, reference), deferred '
             '(array of finding objects), questions (array of strings), limitations. '
             'Use dispositions for every selected finding on fixes and every prior finding '
@@ -42,7 +50,7 @@ def rubric(job: Assignment) -> str:
             'all dimensions approved and no open or blocking findings. Blocking new findings require '
             'an open dimension. The fix new_breakage dimension can approve while prior selected '
             'findings remain open. On fixes, put out-of-scope observations in deferred, '
-            'without counting them as new breakage. Cite exact supplied '
+            'without counting them as new breakage. Cite exact supplied or tracked '
             'paths and do not invent references.')
 
 
@@ -73,7 +81,7 @@ def _array(value):
 
 
 def assess(job: Assignment, reply: 'Reply', references=None) -> Outcome:
-    """References may also include the exact eligible package manifest paths."""
+    """Validate references against supplied material and the selected project tree."""
     invalid = Outcome('invalid', 'external', None, (), (), None)
     if reply.status != 'end_turn' or len(reply.text) > 1024 * 1024:
         return invalid

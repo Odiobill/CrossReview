@@ -25,7 +25,7 @@ class ACPTest(unittest.TestCase):
                                 stderr=subprocess.DEVNULL)
         try:
             process = SimpleNamespace(stdin=peer.stdin, stdout=peer.stdout, root=Path("/project"))
-            package = Package(prompt, {"a": b"data", "b": b"other"}, "", "", {})
+            package = Package(prompt, {"a": b"data", "b": b"other"}, "")
             return run_turn(process, Destination("antigravity", account, "gemini-4-neon-high"),
                             package, authorized, submitted, timeout, heartbeat=heartbeat)
         finally:
@@ -151,7 +151,7 @@ class ACPTest(unittest.TestCase):
                 reason = {"partial": "acp_incomplete", "stalled": "acp_timeout"}.get(when, "credit_overages_enabled")
                 with self.assertRaisesRegex(Blocked, reason):
                     run_turn(process, Destination("antigravity", None, "gemini-4-neon-high"),
-                             Package(b"review", {}, "", "", {}), authorize, mark, 0.2 if when == "stalled" else 2)
+                             Package(b"review", {}, ""), authorize, mark, 0.2 if when == "stalled" else 2)
                 self.assertEqual(submitted, [True] if when == "submission" else [])
                 os.set_blocking(reader, False)
                 self.assertNotIn(b"session/prompt", os.read(reader, 4096))

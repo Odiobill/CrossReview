@@ -8,7 +8,6 @@ from threading import Event
 import unittest
 from unittest.mock import patch
 
-from crossreview import isolation
 from crossreview.provider import personal_destination, personal_status, require_ready
 from crossreview.contracts import Blocked, Host
 from crossreview.repository import resolve
@@ -176,15 +175,8 @@ class PersonalIntegrationTests(SyntheticRuntime):
         self.ask = Decisions('accept')
 
     def prompts(self):
-        prompts = []
-        self.server.setblocking(False)
-        while True:
-            try:
-                client, _ = self.server.accept()
-            except BlockingIOError:
-                return prompts
-            with client:
-                prompts.append(client.recv(32).decode())
+        path = self.profile / 'turns'
+        return path.read_text().splitlines() if path.exists() else []
 
     def assignment_peer(self, version='1.6.1', model='gemini-4-neon-high'):
         fixtures = Path(__file__).with_name('fixtures')
@@ -215,38 +207,38 @@ class PersonalIntegrationTests(SyntheticRuntime):
             self.assertEqual([form.dest for form in self.ask.forms], [self.dest])
             self.assertEqual(self.prompts(), ['ordinary', 'delegate'])
 
-    def test_revocation_and_cancel_during_final_mount_check_prevent_launch(self):
-        check_mounts = isolation._check_profile_mounts
-        start = isolation._start
+    def test_selected_linked_checkout_used_for_native_and_acp_cwd(self):
+        target = link(self.host.primary, self.home / 'linked')
+        (target / 'file.txt').write_text('linked checkout')
+        (target / '.gitignore').write_text('ignored')
+        (target / 'ignored').write_text('ignored marker')
+        job = replace(self.job, worktree_id=resolve(target, None).worktree_id)
+        with self.assignment_peer() as provider:
+            outcome = Service(self.store, provider).execute(self.host, job, self.ask, Event())
+        self.assertEqual(outcome.state, 'complete')
+        self.assertEqual(self.prompts(), ['ordinary'])
+
+    def test_revocation_and_cancel_during_launch_authorization(self):
         for reason in ('cancel', 'disable'):
             cancel = Event()
-            checks = []
-            launches = []
+            with self.subTest(reason=reason), self.assignment_peer() as provider:
+                service = Service(self.store, provider)
+                host = replace(self.host, request_id=reason)
+                (host.primary / 'file.txt').write_text(reason)
 
-            def observe(command, root, **kwargs):
-                if '--share-net' in command:
-                    launches.append(root)
-                return start(command, root, **kwargs)
-
-            def interrupt(root=None):
-                check_mounts(root)
-                if root:
-                    checks.append(root)
-                    if len(checks) == 2:
+                def interrupt(root, destination, launch):
+                    def authorize():
+                        if not launch.authorize():
+                            return False
                         if reason == 'cancel':
                             cancel.set()
                         else:
-                            service.manage(self.host, 'disable', self.fail)
+                            service.manage(host, 'disable', self.fail)
+                        return True
+                    return provider.launch(root, destination, replace(launch, authorize=authorize))
 
-            with (self.subTest(reason=reason), self.assignment_peer() as provider,
-                  patch.object(isolation, '_check_profile_mounts', interrupt), patch.object(isolation, '_start', observe)):
-                service = Service(self.store, provider)
-                host = replace(self.host, request_id=reason)
-                # Give each assignment a different frozen snapshot.
-                (host.primary / 'file.txt').write_text(reason)
+                service.launch = interrupt
                 result = service.execute(host, self.job, self.ask, cancel)
-                self.assertEqual(len(checks), 2)
-                self.assertEqual(launches, [])
                 self.assertIs(result.metadata['possibly_disclosed'], False)
                 self.assertNotEqual(result.state, 'complete')
                 self.assertFalse(self.prompts())
@@ -255,7 +247,8 @@ class PersonalIntegrationTests(SyntheticRuntime):
         with self.assignment_peer() as provider:
             Service(self.store, provider).manage(self.host, 'enable', self.ask)
             service = Service(Store(self.store.path))
-            doctor = service.manage(self.host, 'doctor', self.fail)
+            with patch('crossreview.service.doctor_version', return_value=('1.6.1', dict(state='verified'))):
+                doctor = service.manage(self.host, 'doctor', self.fail)
             self.assertEqual(doctor['version'], '1.6.1')
             self.assertEqual(doctor['version_check']['state'], 'verified')
             self.assertEqual(doctor['grant'], 'enabled')
@@ -270,15 +263,15 @@ class PersonalIntegrationTests(SyntheticRuntime):
             self.assertFalse(self.prompts())
 
     def test_exposure_begins_at_personal_launch_before_prompt(self):
-        for version, model, disclosed in (('1.6.0', 'gemini-4-neon-high', False), ('1.6.1', 'other', True)):
+        for version, model, code in (('1.6.0', 'gemini-4-neon-high', 'unsupported_version'),
+                                     ('1.6.1', 'other', 'acp_model_mismatch')):
             with self.subTest(version=version), self.assignment_peer(version, model) as provider:
                 host = replace(self.host, request_id=version)
                 outcome = Service(self.store, provider).execute(host, self.job, self.ask, Event())
                 self.assertEqual(outcome.route, 'native')
-                self.assertIs(outcome.metadata['possibly_disclosed'], disclosed)
-                if disclosed:
-                    self.assertIn('acp_model_mismatch', outcome.limitations)
-                    self.assertNotIn('no request', outcome.details['summary'].lower())
+                self.assertTrue(outcome.metadata['possibly_disclosed'])
+                self.assertIn(code, outcome.limitations)
+                self.assertNotIn('no request', outcome.details['summary'].lower())
                 self.assertFalse(self.prompts())
 
     def test_restricted_requests_cannot_enroll_or_prompt(self):

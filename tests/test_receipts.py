@@ -13,7 +13,7 @@ from crossreview.receipts import Ledger
 
 JOB = Assignment('ordinary', 'private purpose', 'user', None, 'working', None,
                  None, (), ('private rubric',), (), (), 'review')
-PACKAGE = Package(b'private source', {'a.py': b'private source'}, 'digest', 'diff', {})
+PACKAGE = Package(b'private source', {'a.py': b'private source'}, 'digest')
 HOST = Host(Path('/repo'), 'request', 'main', False)
 DEST = Destination('antigravity', 'account', 'gemini-4-neon-high')
 
@@ -117,7 +117,7 @@ class ReceiptTests(unittest.TestCase):
                         ledger.advance(claim, 'reserved', 'submitted')
                     os._exit(0)
                 os.waitpid(pid, 0)
-                changed = Package(b'changed report', {}, 'changed', 'diff', {})
+                changed = Package(b'changed report', {}, 'changed')
                 self.assertEqual(self.ledger.claim(self.grant, host, JOB, changed).state, 'pending')
                 claim = self.ledger.claim(self.grant, host, JOB, PACKAGE)
                 self.assertEqual(claim.state, 'interrupted')

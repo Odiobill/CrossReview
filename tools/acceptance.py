@@ -92,7 +92,9 @@ def require(ok, detail):
 def scripted_peer(mode, home):
     from tests.fixtures.acp_peer import receive, send, result
     result(receive(), protocolVersion=1)
-    result(receive(), sessionId='session', models={'currentModelId': 'gemini-4-neon-high'},
+    session = receive()
+    require(Path.cwd() == home / 'repo' and session['params']['cwd'] == str(Path.cwd()), 'wrong worktree')
+    result(session, sessionId='session', models={'currentModelId': 'gemini-4-neon-high'},
            modes={'currentModeId': 'default'})
     request = receive()
     require(request['method'] == 'session/prompt', 'prompt missing')
@@ -123,14 +125,14 @@ def staged_server(mode, home):
 
     class Script(Provider):
         @contextmanager
-        def sandbox(self, package, destination, authorized):
+        def launch(self, root, destination, authorized):
             if not authorized():
                 raise Blocked('authorization_withdrawn')
-            with subprocess.Popen([sys.executable, '-IB', __file__, '_peer', mode],
+            with subprocess.Popen([sys.executable, '-IB', __file__, '_peer', mode], cwd=root,
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE) as peer:
                 try:
                     yield SimpleNamespace(stdin=peer.stdin, stdout=peer.stdout,
-                                          root=Path('/project'), shutdown=peer.kill)
+                                          root=root, shutdown=peer.kill)
                 finally:
                     peer.kill()
 

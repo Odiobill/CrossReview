@@ -7,7 +7,7 @@ import unittest
 from crossreview.contracts import Blocked, Finding
 from crossreview.repository import resolve
 from crossreview.snapshot import freeze
-from crossreview.screen import MAX_FILE_BYTES, _hash, _json, prepare, materialize
+from crossreview.screen import MAX_FILE_BYTES, prepare
 from tests.cases import case
 from tests.repos import make_repo, run
 
@@ -25,6 +25,52 @@ class ScreenTests(unittest.TestCase):
 
     def snapshot(self, job=None):
         return freeze(resolve(self.repo, None), job or self.job)
+
+    def test_only_selected_revision_material_in_prompt(self):
+        (self.repo / 'context.txt').write_text('selected context')
+        run(self.repo, 'add', 'context.txt')
+        run(self.repo, 'commit', '-qm', 'context')
+        head = resolve(self.repo, None).head
+        (self.repo / 'context.txt').write_text('different checkout')
+        run(self.repo, 'commit', '-qam', 'later')
+        job = replace(self.job, base=None, head=head, context_paths=('context.txt',))
+        package = prepare(self.snapshot(job), job)
+        self.assertEqual(dict(package.files), {'context.txt': b'selected context'})
+        prompt = json.loads(package.prompt)
+        self.assertEqual(prompt['head'], head)
+        self.assertEqual(prompt['files'], {'context.txt': 'selected context'})
+        self.assertNotIn(b'different checkout', package.prompt)
+
+    def test_large_worktree_only_freezes_selected_bytes(self):
+        for index in range(10001):
+            (self.repo / str(index)).touch()
+        (self.repo / 'binary').write_bytes(b'\x00')
+        (self.repo / 'link').symlink_to('binary')
+        (self.repo / 'private.txt').write_bytes(SECRET)
+        run(self.repo, 'add', '.')
+        run(self.repo, 'commit', '-qm', 'unrelated material')
+        for index in range(10001):
+            (self.repo / str(index)).touch()
+        (self.repo / 'file.txt').write_text('updated')
+        (self.repo / 'unselected').write_text('unselected value')
+        (self.repo / 'requested').write_text('requested value')
+        job = replace(self.job, target_mode='working', base='HEAD', untracked_paths=('requested',))
+        try:
+            package = prepare(self.snapshot(job), job)
+        except Blocked as error:
+            self.fail(f'unrelated files blocked the review: {error.code}')
+        self.assertEqual(dict(package.files), {'file.txt': b'updated', 'requested': b'requested value'})
+        self.assertNotIn(b'unselected', package.prompt)
+        self.assertIn(b'requested value', package.prompt)
+        self.assertNotIn(b'private.txt', package.prompt)
+
+    def test_untracked_working_context_requires_opt_in(self):
+        (self.repo / 'untracked').write_text('private')
+        job = replace(self.job, target_mode='working', context_paths=('untracked',))
+        with self.assertRaisesRegex(Blocked, 'invalid_scope'):
+            self.snapshot(job)
+        selected = replace(job, untracked_paths=('untracked',))
+        self.assertEqual(self.snapshot(selected).files['untracked'], b'private')
 
     def test_deleted_and_supplemental_secrets(self):
         clean = self.snapshot()
@@ -46,52 +92,20 @@ class ScreenTests(unittest.TestCase):
         package = prepare(self.snapshot(job), job)
         self.assertNotIn('.env', package.files)
         self.assertNotIn('debug.log', package.files)
-        self.assertIn('file.txt', package.files)
-        self.assertEqual(package.manifest['excluded'], {'.env': 'sensitive_path', 'debug.log': 'sensitive_path'})
         self.assertNotIn(b'.env', package.prompt)
         self.assertNotIn(b'debug.log', package.prompt)
-        self.assertEqual(json.loads(package.prompt)['manifest']['excluded'], {'sensitive_path': 2})
-
-    def test_passive_context_only(self):
-        excluded = ('.Agents/rules.md', '.agent/rules.md', '_agents/rules.md',
-                    '_AGENT/rules.md', 'AGENTS.md', 'gemini.MD')
-        included = ('docs/AGENTS.md', 'src/.agents/example.txt', 'docs/guide.md')
-        for name in (*excluded, *included):
-            path = self.repo / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text('synthetic context')
-        run(self.repo, 'add', *excluded, *included)
-        run(self.repo, 'commit', '-qm', 'optional files')
-        job = replace(self.job, base=None)
-        snapshot = self.snapshot(job)
-        package = prepare(snapshot, job)
-        self.assertEqual(package.manifest['excluded'],
-                         dict.fromkeys(excluded, 'provider_customization'))
-        self.assertEqual(json.loads(package.prompt)['manifest']['excluded'],
-                         {'provider_customization': len(excluded)})
-        for name in excluded:
-            self.assertNotIn(name, package.files)
-            self.assertNotIn(json.dumps(name).encode(), package.prompt)
-            for field in ('files', 'before', 'artifacts'):
-                with self.subTest(name=name, field=field), self.assertRaisesRegex(
-                        Blocked, 'required_disclosure_excluded'):
-                    prepare(replace(snapshot, **{field: {name: b'context'}}), job)
+        for name in ('.env', 'debug.log'):
             explicit = replace(job, context_paths=(name,))
             with self.assertRaisesRegex(Blocked, 'required_disclosure_excluded'):
                 prepare(self.snapshot(explicit), explicit)
-        for name in included:
-            self.assertIn(name, package.files)
 
-    def test_staging_rechecks_customization_paths(self):
-        package = prepare(self.snapshot(), self.job)
-        files = {**package.files, 'AGENTS.md': b'context'}
-        manifest = {**package.manifest, 'files': {name: _hash(data) for name, data in files.items()}}
-        digest = _hash(_json({'prompt': _hash(package.prompt), 'manifest': manifest,
-                              'diff': package.diff_digest}))
-        forged = replace(package, files=files, manifest=manifest, digest=digest)
-        with self.assertRaisesRegex(Blocked, 'required_disclosure_excluded'):
-            materialize(forged, self.repo.parent / 'view')
-        self.assertFalse((self.repo.parent / 'view').exists())
+    def test_draft_artifacts_are_embedded_for_delegation(self):
+        (self.repo / 'draft.md').write_text('selected draft')
+        job = replace(self.job, kind='delegate', target_mode='draft', context_paths=('draft.md',))
+        prompt = json.loads(prepare(self.snapshot(job), job).prompt)
+        self.assertEqual(prompt['artifacts'], {'draft.md': 'selected draft'})
+        self.assertEqual(prompt['assignment']['target_mode'], 'draft')
+        self.assertEqual(prompt['assignment']['kind'], 'delegate')
 
     def test_quoted_credentials_in_assignment(self):
         quoted = '"password": "synthetic-password-value"'
@@ -100,7 +114,8 @@ class ScreenTests(unittest.TestCase):
             with self.subTest(job=job), self.assertRaises(Blocked):
                 prepare(self.snapshot(job), job)
 
-    def test_required_size_and_frozen_tree(self):
+    def test_required_size_and_frozen_prompt(self):
+        self.job = replace(self.job, context_paths=('file.txt',))
         snap = self.snapshot()
         with self.assertRaises(Blocked):
             prepare(replace(snap, artifacts={'large.txt': b'x' * (MAX_FILE_BYTES + 1)}), self.job)
@@ -108,5 +123,4 @@ class ScreenTests(unittest.TestCase):
         package = prepare(snap, self.job)
         self.assertEqual(package.digest, prepare(snap, self.job).digest)
         (self.repo / 'file.txt').write_text('changed')
-        view = materialize(package, self.repo.parent / 'view')
-        self.assertEqual((view / 'file.txt').read_bytes(), b'synthetic\n')
+        self.assertEqual(json.loads(package.prompt).get('files'), {'file.txt': 'synthetic\n'})

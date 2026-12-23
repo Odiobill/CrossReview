@@ -88,6 +88,58 @@ class SnapshotTests(unittest.TestCase):
             with self.assertRaises(Blocked):
                 freeze(resolve(self.a, None), self.job(target_mode='working', untracked_paths=(selected,)))
 
+    def test_working_staleness_despite_index_hints(self):
+        for flag in ('assume-unchanged', 'skip-worktree'):
+            with self.subTest(flag=flag):
+                source = self.a / 'file.txt'
+                source.write_text('synthetic\n')
+                run(self.a, 'update-index', '--' + flag, 'file.txt')
+                snap = freeze(resolve(self.a, None), self.job(target_mode='working'))
+                source.write_text('edited')
+                fresh = unchanged(snap)
+                run(self.a, 'update-index', '--no-' + flag, 'file.txt')
+                self.assertFalse(fresh)
+
+    def test_sparse_absence_is_not_a_deletion(self):
+        run(self.a, 'update-index', '--skip-worktree', 'file.txt')
+        (self.a / 'file.txt').unlink()
+        snap = freeze(resolve(self.a, None), self.job(target_mode='working'))
+        self.assertEqual(snap.diff, b'')
+        self.assertFalse(snap.before)
+
+    def test_sparse_changes_use_index_bytes_when_absent(self):
+        for staged in (False, True):
+            with self.subTest(staged=staged):
+                source = self.a / 'file.txt'
+                value = 'staged' if staged else 'committed'
+                source.write_text(value)
+                run(self.a, 'add', 'file.txt')
+                if not staged:
+                    run(self.a, 'commit', '-qm', value)
+                run(self.a, 'update-index', '--skip-worktree', 'file.txt')
+                source.unlink()
+                snap = freeze(resolve(self.a, None), self.job(target_mode='working'))
+                run(self.a, 'update-index', '--no-skip-worktree', 'file.txt')
+                self.assertEqual(snap.files, {'file.txt': value.encode()})
+                self.assertEqual(snap.before, {'file.txt': b'synthetic\n'})
+                self.assertIn(b'+' + value.encode(), snap.diff)
+                source.write_text('mutated')
+                self.assertFalse(unchanged(snap))
+
+    def test_unchanged_symlink_with_new_stat_is_not_selected(self):
+        link = self.a / 'link'
+        link.symlink_to('file.txt')
+        run(self.a, 'add', 'link')
+        run(self.a, 'commit', '-qm', 'unchanged symlink')
+        link.unlink()
+        link.symlink_to('file.txt')
+        job = replace(self.job(target_mode='working'), base='HEAD')
+        try:
+            snap = freeze(resolve(self.a, None), job)
+        except Blocked as error:
+            self.fail(f'unrelated symlink blocked the review: {error.code}')
+        self.assertEqual(snap.diff, b'')
+
     def test_staged_deletion_does_not_read_untracked_replacement(self):
         run(self.a, 'rm', '--cached', 'file.txt')
         (self.a / 'file.txt').write_text('private replacement')

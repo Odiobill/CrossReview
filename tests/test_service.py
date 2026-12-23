@@ -4,13 +4,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
-from unittest.mock import patch
 
-from crossreview import isolation
 from crossreview.contracts import Host
 from crossreview.provider import require_ready
 from crossreview.repository import resolve
-from crossreview.screen import materialize
 from crossreview.service import Service
 from crossreview.state import Store
 from tests.cases import case
@@ -79,12 +76,12 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.service.ledger.recent(self.repo.key), [])
         self.assertNotEqual(self.service.manage(self.host, 'status', self.fail)['grant'], 'enabled')
 
-    def test_readiness_lost_before_sandbox_launch(self):
-        def staging(package, destination, authorized):
+    def test_readiness_lost_before_launch(self):
+        def interrupt(root, destination, authorized):
             self.lose_readiness()
-            return self.provider.sandbox(package, destination, authorized)
+            return self.provider.launch(root, destination, authorized)
 
-        self.service.sandbox = staging
+        self.service.launch = interrupt
         result = self.execute()
         self.assertEqual((result.state, result.route), ('fallback', 'native'))
         self.assertFalse(result.metadata['possibly_disclosed'])
@@ -154,23 +151,6 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual((state, token), ('revoked', None))
             self.store.reserve_vault(con, self.repo.key)
 
-    def test_disable_during_staging_prevents_launch(self):
-        def stage(package, path):
-            materialize(package, path)
-            self.disable()
-
-        self.service.sandbox = isolation.sandbox
-        with patch.object(isolation, 'inspect_provider', self.provider.inspect_provider), \
-             patch.object(isolation, '_verified_runtime', return_value=Path('/synthetic')), \
-             patch.object(isolation, 'confinement_status', return_value='ready'), \
-             patch.object(isolation, 'materialize', stage), \
-             patch.object(isolation, '_start') as start:
-            result = self.execute()
-        start.assert_not_called()
-        self.assertFalse(result.metadata['possibly_disclosed'])
-        self.assertEqual(result.route, 'native')
-        self.assertIn('authorization_withdrawn', result.limitations)
-
     def test_disable_before_prompt(self):
         self.provider.before_prompt = self.disable
         self.assertNotEqual(self.execute().state, 'complete')
@@ -196,6 +176,25 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.execute(self.other).state, 'fallback')
         self.assertEqual(self.execute().state, 'pending')
         self.assertEqual(self.provider.prompt_count, 1)
+
+    def test_linked_working_change_after_prompt_invalidates_result(self):
+        linked = link(self.host.primary, self.host.primary.parent / 'linked')
+        (linked / 'file.txt').write_text('submitted')
+        self.job = replace(self.job, worktree_id=resolve(linked, None).worktree_id)
+        self.provider.before_return = lambda: (linked / 'file.txt').write_text('superseded')
+        result = self.execute()
+        self.assertEqual((result.state, result.limitations), ('pending', ('inputs_changed',)))
+
+    def test_unchanged_tracked_evidence_without_supplying_its_content(self):
+        (self.repo.root / 'context.py').write_text('unchanged context')
+        run(self.repo.root, 'add', 'context.py')
+        run(self.repo.root, 'commit', '-qm', 'context')
+        self.job = replace(self.job, base='HEAD')
+        self.provider.text = self.provider.text.replace('file.txt', 'context.py')
+        self.assertEqual(self.execute().state, 'complete')
+        self.host = replace(self.host, request_id='unknown')
+        self.provider.text = self.provider.text.replace('context.py', 'invented.py')
+        self.assertIn('invalid_response', self.execute().limitations)
 
     def test_negative(self):
         result = self.execute()

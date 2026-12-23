@@ -10,69 +10,37 @@ import unittest
 from unittest.mock import patch
 
 from crossreview.contracts import Blocked
-from crossreview.isolation import (ConfinementCheck, _command, _confined, _provider_arguments,
-                                   _start, confinement_status, sandbox)
-from crossreview.provider import Destination, settings
-from crossreview.screen import Package, _hash, _json
-
-
-def package(name='rates.py', *, files=None):
-    if files is None:
-        files = {name: b'rate = 12\n'}
-    manifest = {'files': {name: _hash(data) for name, data in files.items()}, 'excluded': {}}
-    prompt, diff = b'{}', _hash(b'')
-    return Package(prompt, files, _hash(_json({'prompt': _hash(prompt), 'manifest': manifest, 'diff': diff})), diff, manifest)
+from crossreview.acp import PersonalProvider
+from crossreview.isolation import ConfinementCheck, _confined, _start, confinement_status
+from crossreview.provider import personal_destination
 
 
 @contextmanager
-def offline_probe(package, fixture):
-    with tempfile.TemporaryDirectory(prefix='crossreview-private-') as name:
+def offline_probe():
+    with tempfile.TemporaryDirectory() as name:
         marker = Path(name) / 'private-marker'
         marker.write_text('synthetic private data')
-        with _confined(package, Path('/usr/bin/python3').resolve(), ['-I', '-B', '/probe.py', str(marker)],
-                       authorized=lambda: True, readonly_mounts=((fixture, '/probe.py'),)) as child:
+        fixture = Path(__file__).parent / 'fixtures/view_probe.py'
+        with _confined(Path('/usr/bin/python3').resolve(), ['-IB', '-c', fixture.read_text(), str(marker)]) as child:
             yield child
 
 
 class IsolationTests(unittest.TestCase):
-    def test_read_only_view(self):
+    def test_empty_offline_diagnostic(self):
         status = confinement_status()
         if status != 'ready':
             with self.assertRaises(Blocked) as exc:
-                with offline_probe(package(), Path(__file__).parent / "fixtures" / "view_probe.py"):
+                with offline_probe():
                     self.fail('unexpected launch')
             self.assertEqual(exc.exception.code, status)
             self.skipTest(status)
-        with offline_probe(package(), Path(__file__).parent / "fixtures" / "view_probe.py") as child:
-            self.assertEqual(child.root, Path("/project"))
-            staging = child.staging
+        with offline_probe() as child:
+            self.assertEqual(child.root, Path('/project'))
             probe = json.loads(child.stdout.readline())
-            self.assertEqual(probe['project_files'], ['rates.py'])
+            self.assertEqual(probe['project_files'], [])
             self.assertFalse(probe['can_write'] or probe['can_read_private'])
-            self.assertFalse(probe['settings_write'] or probe['git_visible'])
+            self.assertFalse(probe['git_visible'] or probe['network'])
             self.assertTrue(probe['scratch_write'])
-        self.assertFalse(staging.exists())
-        with self.assertRaises(RuntimeError):
-            with offline_probe(package(), Path(__file__).parent / 'fixtures' / 'view_probe.py') as child:
-                staging = child.staging
-                raise RuntimeError('cancel')
-        self.assertFalse(staging.exists())
-
-    def test_official_command(self):
-        arguments = _provider_arguments()
-        command = _command('/usr/bin/bwrap', Path('/tmp/synthetic'), Path('/opt/agy'), arguments)
-        self.assertEqual(command[-len(arguments):], arguments)
-        self.assertEqual(json.loads(arguments[1]), settings())
-        self.assertEqual(arguments[2:], ['--model', 'gemini-4-neon-high', 'acp', '--sandbox', '--disable-telemetry',
-                                         '--include-default-customizations=false'])
-        self.assertIn('--unshare-all', command)
-        self.assertNotIn('--share-net', command)
-        self.assertIn('/project', command)
-        self.assertIn('/opt/agy', command)
-        bind_sources = [Path(command[index + 1]) for index, option in enumerate(command)
-                        if option in ('--bind', '--ro-bind', '--dev-bind')]
-        for source in bind_sources:
-            self.assertFalse(source.is_relative_to(Path.home()))
 
     def test_stderr_thread_failure_reaps_spawned_child(self):
         children = []
@@ -118,7 +86,7 @@ class IsolationTests(unittest.TestCase):
         with patch('crossreview.isolation.shutil.which', return_value=None):
             self.assertEqual(confinement_status(), 'bubblewrap_unavailable')
             with self.assertRaisesRegex(Blocked, 'bubblewrap_unavailable'):
-                with offline_probe(package(), Path(__file__).parent / "fixtures" / "view_probe.py"):
+                with offline_probe():
                     pass
 
     def test_confined_rejects_unchecked_or_used_probe(self):
@@ -128,18 +96,11 @@ class IsolationTests(unittest.TestCase):
         with patch('crossreview.isolation._start') as start:
             for check in ('ready', SimpleNamespace(status='ready', consume=lambda: None), used):
                 with self.subTest(check=check), self.assertRaises(Blocked):
-                    with _confined(package(), Path('/synthetic'), [], lambda: True, check=check):
+                    with _confined(Path('/synthetic'), [], check=check):
                         self.fail('unexpected launch')
             start.assert_not_called()
 
     def test_live_launch_is_blocked(self):
         with self.assertRaisesRegex(Blocked, 'provider_not_ready'):
-            with sandbox(package(), Destination('antigravity', 'synthetic', 'gemini-4-neon-high'), lambda: True):
+            with PersonalProvider().launch(Path.cwd(), personal_destination(), self.fail):
                 self.fail('unexpected live launch')
-        destination = Destination('antigravity', 'synthetic', 'gemini-4-neon-high')
-        with patch('crossreview.isolation.require_ready', return_value=destination), \
-             patch('crossreview.isolation._start') as start:
-            with self.assertRaisesRegex(Blocked, 'provider_sign_in_isolation_unverified'):
-                with sandbox(package(), destination, lambda: True):
-                    self.fail('unexpected live launch')
-            start.assert_not_called()

@@ -89,8 +89,8 @@ class DoctorTests(unittest.TestCase):
         self.assert_preview(result)
         self.assertEqual(result['reasons'], tuple(r for r in status['reasons'] if r != 'version_unverified'))
         self.assertEqual(result['quota'], dict(state='not_checked'))
-        package, binary, args, *_ = self.launch.call_args.args
-        self.assertEqual((package.files, package.prompt, binary), ({}, b'', self.cli))
+        binary, args = self.launch.call_args.args
+        self.assertEqual(binary, self.cli)
         self.assertIn('acp', args)
         self.assertIn('--disable-telemetry', args)
         self.assertEqual(result['grant'], 'disabled')
@@ -177,7 +177,7 @@ class DoctorTests(unittest.TestCase):
         self.launch.assert_not_called()
         self.cli.write_bytes(WRAPPER)
         self.assertEqual(self.doctor()['version'], '1.5.30')
-        self.assertEqual(self.launch.call_args.args[1], target)
+        self.assertEqual(self.launch.call_args.args[0], target)
         target.write_bytes(WRAPPER)
         self.assert_unknown('unsupported')
         target.unlink()
@@ -185,11 +185,11 @@ class DoctorTests(unittest.TestCase):
         self.assert_unknown('unsupported')
         self.launch.assert_called_once()
 
-    def test_bubblewrap_shadow_and_staging_failure(self):
+    def test_bubblewrap_shadow_and_start_failure(self):
         shadow = self.cli.with_name('bwrap')
         shutil.copy(sys.executable, shadow)
         with patch('crossreview.isolation._start', side_effect=OSError('SECRET')) as start:
             self.assertEqual(confinement_status(), 'bubblewrap_unavailable')
             start.assert_not_called()
-        with patch.dict(os.environ, PATH='/usr/bin'), patch('crossreview.isolation._staging', side_effect=OSError('SECRET')):
+        with patch.dict(os.environ, PATH='/usr/bin'), patch('crossreview.isolation._start', side_effect=OSError('SECRET')):
             self.assertNotEqual(confinement_status(), 'ready')
