@@ -13,6 +13,10 @@ from crossreview.provider import Destination
 from crossreview.screen import Package
 
 
+def notification(update, session="session"):
+    return dict(jsonrpc="2.0", method="session/update", params=dict(sessionId=session, update=update))
+
+
 class ACPTest(unittest.TestCase):
     def execute(self, mode, authorized=lambda: True, submitted=lambda: True,
                 prompt=b"review", timeout=3, heartbeat=None, account="account"):
@@ -57,12 +61,56 @@ class ACPTest(unittest.TestCase):
                 self.assertEqual(submitted, [])
         self.assertEqual(self.execute("queued:commands", account=None).text, "first second")
 
+    def test_usage_announcements_before_prompt_and_in_turn(self):
+        usage = dict(sessionUpdate="usage_update", size=18446744073709551615, used=0)
+        commands = dict(sessionUpdate="available_commands_update", availableCommands=[])
+        frames = [notification(usage), notification(commands), notification(dict(usage, cost=None)),
+                  notification(dict(usage, cost=dict(amount=0.25, currency="USD", _meta={}),
+                                    _meta={"vendor/test": 1}))]
+        wire = "".join(json.dumps(frame) + "\n" for frame in frames)
+        for phase in ("usage_pre", "usage_fragment", "usage_turn"):
+            submitted = []
+            with self.subTest(phase=phase):
+                reply = self.execute(phase + ":" + wire, account=None,
+                                     submitted=lambda: not submitted.append(True))
+                self.assertEqual(submitted, [True])
+                self.assertEqual(reply.text, "first second")
+
+    def test_invalid_usage_is_blocked_at_receipt(self):
+        valid = dict(sessionUpdate="usage_update", size=100, used=2)
+        malformed = []
+        for field in ("size", "used"):
+            malformed.append({k: v for k, v in valid.items() if k != field})
+            for value in (True, -1, 18446744073709551616, 1.0, "4"):
+                malformed.append(dict(valid, **{field: value}))
+        for cost in (False, {}, dict(amount=1), dict(currency="USD"),
+                     dict(amount=True, currency="USD"), dict(amount="1", currency="USD"),
+                     dict(amount=1, currency=3), dict(amount=1e300, currency="USD")):
+            malformed.append(dict(valid, cost=cost))
+        cases = [(notification(update), "acp_malformed") for update in malformed]
+        cases += [(dict(notification(valid), result={}), "acp_malformed"),
+                  (dict(notification(valid), error={}), "acp_malformed"),
+                  (notification(dict(valid, cost=dict(amount=1, currency="USD",
+                                                      _meta=dict(useG1Credits=True)))), "credit_overages_enabled"),
+                  (notification(dict(valid, _meta=dict(useG1Credits=True))), "credit_overages_enabled"),
+                  (notification(dict(valid, _meta=dict(currentModelId="other"))), "acp_model_mismatch")]
+        for phase in ("usage_pre", "usage_turn"):
+            wrong_session = "acp_malformed" if phase == "usage_pre" else "acp_invalid_session"
+            for frame, code in cases + [(notification(valid, "other"), wrong_session)]:
+                submitted = []
+                with self.subTest(phase=phase, frame=frame):
+                    # 1e400 is valid JSON and overflows the decoder's binary float.
+                    mode = phase + ":" + json.dumps(frame).replace("1e+300", "1e400") + "\n"
+                    with self.assertRaisesRegex(Blocked, code):
+                        self.execute(mode, account=None, submitted=lambda: not submitted.append(True))
+                    self.assertEqual(submitted, [] if phase == "usage_pre" else [True])
+
     def test_personal_checks_pipe_before_marking_and_sending_prompt(self):
-        for when in ("authorization", "submission", "partial"):
+        for when in ("authorization", "submission", "partial", "stalled"):
             with self.subTest(when=when):
                 incoming, writer = os.pipe()
                 reader, outgoing = os.pipe()
-                self.addCleanup(os.close, writer)
+                pipe_writer = self.enterContext(os.fdopen(writer, "wb", buffering=0))
                 self.addCleanup(os.close, reader)
                 process = SimpleNamespace(stdin=self.enterContext(os.fdopen(outgoing, "wb")),
                                           stdout=self.enterContext(os.fdopen(incoming, "rb")), root=Path("/project"))
@@ -79,6 +127,8 @@ class ACPTest(unittest.TestCase):
 
                 def contradict():
                     queue(method="session/update", params=dict(sessionId="one", update=dict(
+                        sessionUpdate="usage_update", size=99, used=3)))
+                    queue(method="session/update", params=dict(sessionId="one", update=dict(
                         sessionUpdate="settings_update", useG1Credits=True)))
 
                 def authorize():
@@ -86,8 +136,10 @@ class ACPTest(unittest.TestCase):
                     if len(checks) == 2:
                         if when == "authorization":
                             contradict()
-                        elif when == "partial":
+                        elif when in ("partial", "stalled"):
                             os.write(writer, b'{"jsonrpc":')
+                            if when == "partial":
+                                pipe_writer.close()
                     return True
 
                 def mark():
@@ -96,10 +148,10 @@ class ACPTest(unittest.TestCase):
                         contradict()
                     return True
 
-                reason = "acp_incomplete" if when == "partial" else "credit_overages_enabled"
+                reason = {"partial": "acp_incomplete", "stalled": "acp_timeout"}.get(when, "credit_overages_enabled")
                 with self.assertRaisesRegex(Blocked, reason):
                     run_turn(process, Destination("antigravity", None, "gemini-4-neon-high"),
-                             Package(b"review", {}, "", "", {}), authorize, mark, 2)
+                             Package(b"review", {}, "", "", {}), authorize, mark, 0.2 if when == "stalled" else 2)
                 self.assertEqual(submitted, [True] if when == "submission" else [])
                 os.set_blocking(reader, False)
                 self.assertNotIn(b"session/prompt", os.read(reader, 4096))

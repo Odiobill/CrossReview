@@ -10,7 +10,10 @@ def receive():
 
 
 def send(**message):
-    frame = json.dumps({"jsonrpc": "2.0", **message}) + "\n"
+    send_frame(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
+
+
+def send_frame(frame):
     midpoint = len(frame) // 2
     sys.stdout.write(frame[:midpoint])
     sys.stdout.flush()
@@ -81,7 +84,14 @@ def run(mode="normal"):
         metadata["configOptions"] = options + selections[case if phase == "pre" else "split"]
     session = dict(sessionId="session", models={
         "currentModelId": "wrong" if mode == "model" else "gemini-4-neon-high"}, **metadata)
-    if phase == "queued":
+    if phase in ("usage_pre", "usage_fragment"):
+        response = dict(jsonrpc="2.0", id=request["id"], result=session)
+        prefix = case[:12] if phase == "usage_fragment" else case
+        os.write(1, (json.dumps(response) + "\n" + prefix).encode())
+        if phase == "usage_fragment":
+            time.sleep(0.1)
+            os.write(1, case[12:].encode())
+    elif phase == "queued":
         update = {
             "paid": dict(sessionUpdate="settings_update", **paid),
             "model": dict(sessionUpdate="current_model_update", currentModelId="other"),
@@ -99,6 +109,8 @@ def run(mode="normal"):
         return
     request = receive()
     assert request["method"] == "session/prompt"
+    if phase == "usage_turn":
+        send_frame(case)
     updates = {
         "nested_update": {"sessionUpdate": "session_info_update", "_meta": {"settings": {"useG1Credits": True}}},
         "untrusted_content": {"sessionUpdate": "agent_message_chunk",

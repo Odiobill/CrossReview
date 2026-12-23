@@ -93,15 +93,13 @@ class _Transport:
                     return True
                 if len(self.buffer) >= MAX_FRAME:
                     raise Blocked('acp_oversized')
-                if wait:
+                if wait or self.buffer:
                     self._wait(self.output, select.POLLIN)
                 try:
                     chunk = os.read(self.output, 65536)
                 except BlockingIOError:
-                    if wait:
+                    if wait or self.buffer:
                         continue
-                    if self.buffer:
-                        raise Blocked('acp_incomplete')
                     return False
                 if not chunk:
                     raise Blocked('acp_incomplete')
@@ -325,6 +323,23 @@ def _config_selection(options: object, model: str) -> set[str]:
     return fields
 
 
+def _validate_usage(update: Json, *, personal: bool) -> None:
+    for key in ('size', 'used'):
+        value = update.get(key)
+        if type(value) is not int or not 0 <= value < 2**64:
+            raise Blocked('acp_malformed')
+    cost = update.get('cost')
+    if cost is None:
+        return
+    if not isinstance(cost, dict) or not isinstance(cost.get('currency'), str):
+        raise Blocked('acp_malformed')
+    amount = cost.get('amount')
+    if type(amount) is not int and not (type(amount) is float and math.isfinite(amount)):
+        raise Blocked('acp_malformed')
+    if personal:
+        _personal_evidence(cost)
+
+
 def _session_selection(session: Json, model: str) -> set[str]:
     fields = _config_selection(session.get('configOptions', []), model)
     legacy_mode = 'modes' in session
@@ -366,8 +381,7 @@ def run_turn(process: SessionProcess, destination: Destination, package: Package
         raise Blocked('acp_malformed') from exc
 
     def check_pending() -> None:
-        # Only command announcements may precede a personal prompt. Never
-        # wait on an incomplete announcement after checking authorization.
+        # Finish any pending frame within the turn deadline before authorizing a write.
         while transport.frame_ready(wait=False):
             message = transport.receive()
             params = message.get('params')
@@ -378,8 +392,10 @@ def run_turn(process: SessionProcess, destination: Destination, package: Package
             update = params['update']
             for source in (message, params, update):
                 _personal_evidence(source)
-            if (update.get('sessionUpdate') != 'available_commands_update'
-                    or not isinstance(update.get('availableCommands'), list)):
+            if update.get('sessionUpdate') == 'usage_update':
+                _validate_usage(update, personal=True)
+            elif (update.get('sessionUpdate') != 'available_commands_update'
+                  or not isinstance(update.get('availableCommands'), list)):
                 raise Blocked('acp_malformed')
             _authorization(authorized)
 
@@ -430,7 +446,11 @@ def run_turn(process: SessionProcess, destination: Destination, package: Package
         if personal:
             _personal_evidence(update)
         kind = update.get('sessionUpdate')
-        if personal and kind == 'current_model_update':
+        if kind == 'usage_update':
+            if 'error' in message or 'result' in message:
+                raise Blocked('acp_malformed')
+            _validate_usage(update, personal=personal)
+        elif personal and kind == 'current_model_update':
             if update.get('currentModelId') != MODEL:
                 raise Blocked('acp_model_mismatch')
         elif kind == 'current_mode_update':
