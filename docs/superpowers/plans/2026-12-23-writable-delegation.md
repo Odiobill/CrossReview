@@ -19,7 +19,7 @@
 - Paths below are relative to the repository. Prefix each Python test or build command with this network-disabled runner from the worktree root. The private home and temporary files disappear on exit.
 
 ```sh
-bwrap --unshare-net --die-with-parent --new-session --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 --ro-bind /etc /etc --dev /dev --proc /proc --tmpfs /tmp --dir /tmp/home --ro-bind "$PWD" /project --chdir /project --clearenv --setenv HOME /tmp/home --setenv PATH /usr/bin:/bin --setenv LC_ALL C.UTF-8 --setenv PYTHONPATH plugin --setenv PYTHONDONTWRITEBYTECODE 1 --
+bwrap --unshare-net --die-with-parent --new-session --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 --ro-bind /etc /etc --dev /dev --proc /proc --tmpfs /tmp --tmpfs /var/tmp --dir /tmp/home --ro-bind "$PWD" /project --chdir /project --clearenv --setenv HOME /tmp/home --setenv PATH /usr/bin:/bin --setenv LC_ALL C.UTF-8 --setenv PYTHONPATH plugin --setenv PYTHONDONTWRITEBYTECODE 1 --
 ```
 
 - Repeat red, minimal change and green for each behavior group. Record the expected behavioral failure and passing results. Run `git diff --check` and commit only the task files. Keep the distribution module allowlist in `tools/build_plugin.py` current in every task introducing a module.
