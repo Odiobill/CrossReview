@@ -4,6 +4,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 import json
+import math
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -60,14 +61,20 @@ class _Transport:
             raise Blocked('acp_timeout')
         return remaining
 
+    def _wait(self, fd: int, events: int) -> None:
+        # Project memfds can put both ACP pipes above select's descriptor limit.
+        poller = select.poll()
+        poller.register(fd, events)
+        if not poller.poll(math.ceil(self.remaining() * 1000)):
+            raise Blocked('acp_timeout')
+
     def send(self, message: Json) -> None:
         data = memoryview((json.dumps({'jsonrpc': '2.0', **message}) + '\n').encode())
         if len(data) > MAX_FRAME:
             raise Blocked('acp_oversized')
         try:
             while data:
-                if not select.select([], [self.input], [], self.remaining())[1]:
-                    raise Blocked('acp_timeout')
+                self._wait(self.input, select.POLLOUT)
                 try:
                     data = data[os.write(self.input, data):]
                 except BlockingIOError:
@@ -92,8 +99,7 @@ class _Transport:
                     return message
                 if len(self.buffer) >= MAX_FRAME:
                     raise Blocked('acp_oversized')
-                if not select.select([self.output], [], [], self.remaining())[0]:
-                    raise Blocked('acp_timeout')
+                self._wait(self.output, select.POLLIN)
                 try:
                     chunk = os.read(self.output, 65536)
                 except BlockingIOError:

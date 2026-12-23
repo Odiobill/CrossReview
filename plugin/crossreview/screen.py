@@ -166,14 +166,25 @@ def prepare(snapshot: Snapshot, job: Assignment) -> Package:
     return Package(prompt, MappingProxyType(files), digest, diff_digest, manifest)
 
 
-def materialize(package: Package, directory: Path) -> Path:
-    """Create a fresh private directory without reopening source paths."""
+def verify_package(package: Package) -> None:
+    """Revalidate the frozen bytes and relative paths before either staging method."""
+    if (len(package.files) > MAX_PACKAGE_FILES
+            or len(package.prompt) + sum(map(len, package.files.values())) > MAX_PACKAGE_BYTES):
+        raise Blocked('disclosure_too_large')
     _text(package.prompt, MAX_PACKAGE_BYTES)
     expected = {name: _hash(data) for name, data in sorted(package.files.items())}
     if (expected != package.manifest['files'] or package.digest != _hash(_json({
             'prompt': _hash(package.prompt), 'manifest': package.manifest, 'diff': package.diff_digest}))):
         raise Blocked('package_changed')
     _required(package.files)
+    for name in package.files:
+        if any(str(parent) in package.files for parent in PurePosixPath(name).parents):
+            raise Blocked('conflicting_material')
+
+
+def materialize(package: Package, directory: Path) -> Path:
+    """Create a fresh private directory without reopening source paths."""
+    verify_package(package)
     try:
         directory.mkdir(mode=0o700)
         for name, data in sorted(package.files.items()):

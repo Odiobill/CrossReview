@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -19,7 +20,7 @@ from .contracts import Blocked
 from .provider import (MODEL, Destination, diagnostic_binary, inspect_provider,
                        installed_header, require_ready, settings)
 from .quota import _in_repository
-from .screen import Package, materialize
+from .screen import Package, materialize, verify_package
 
 
 _Identity = tuple[int, int, int]
@@ -149,7 +150,7 @@ class SessionProcess:
 
 def _command(executable: str, root: Path, binary: Path, args: list[str],
              readonly_mounts: tuple[tuple[Path, str], ...] = (), *,
-             personal_fds: dict[str, int] | None = None) -> list[str]:
+             personal_fds: dict[str, int] | None = None, project_args: int | None = None) -> list[str]:
     command = [executable, '--unshare-all', '--die-with-parent', '--new-session',
                '--clearenv', '--setenv', 'HOME', '/home/session', '--setenv', 'PATH', '/bin',
                '--setenv', 'TMPDIR', '/tmp', '--setenv', 'LANG', 'C',
@@ -163,7 +164,8 @@ def _command(executable: str, root: Path, binary: Path, args: list[str],
             else:
                 command += ['--ro-bind', path, path]
     if personal_fds:
-        command += ['--share-net', '--setenv', 'DBUS_SESSION_BUS_ADDRESS', 'unix:path=/run/session/bus']
+        command += ['--share-net', '--setenv', 'DBUS_SESSION_BUS_ADDRESS', 'unix:path=/run/session/bus',
+                    '--tmpfs', '/project', '--args', str(project_args), '--remount-ro', '/project']
         for target, fd in personal_fds.items():
             command += ['--bind-fd' if target == _PROFILE else '--ro-bind-fd', str(fd), target]
     else:
@@ -211,7 +213,7 @@ def _staging(*, personal: bool = False):
         finally:
             # materialize makes directories owner-read-only. Restore only our own view.
             project = root / 'project'
-            if not project.is_symlink():
+            if not personal and not project.is_symlink():
                 for path in [project, *project.rglob('*')]:
                     if not path.is_symlink() and path.is_dir():
                         path.chmod(0o700)
@@ -258,7 +260,7 @@ class ConfinementCheck:
 
 
 def _personal_mounts(stack: ExitStack, personal: _PersonalRuntime, expected: tuple[_Identity, ...],
-                     root: Path, package: Package) -> tuple[dict[str, int], dict[Path, _Identity]]:
+                     root: Path) -> tuple[dict[str, int], dict[Path, _Identity]]:
     _check_profile_mounts(root)
     if (root.parent != _TEMP or root.resolve(strict=True) != root or _in_repository(root)
             or root.is_relative_to(personal.bus.parent)):
@@ -278,10 +280,8 @@ def _personal_mounts(stack: ExitStack, personal: _PersonalRuntime, expected: tup
 
     sources = personal.sources()
     cli, bus, resolver, bundle = sources
-    project, policy = root / 'project', root / 'settings.json'
+    policy = root / 'settings.json'
     staged = {path: _identity(path.lstat()) for path in (profile, hosts, policy)}
-    materialize(package, project)
-    staged[project] = _identity(project.lstat())
     identities = dict(zip(sources, expected, strict=True)) | staged
     mounts = {
         cli: ('/bin/session',),
@@ -290,7 +290,6 @@ def _personal_mounts(stack: ExitStack, personal: _PersonalRuntime, expected: tup
         bundle: ('/etc/ssl/cert.pem', '/etc/ssl/certs/ca-certificates.crt'),
         profile: (_PROFILE,),
         hosts: ('/etc/hosts',),
-        project: ('/project',),
         policy: ('/home/session/settings.json', _PROFILE + '/settings.json'),
     }
     fds = {}
@@ -308,45 +307,43 @@ def _personal_mounts(stack: ExitStack, personal: _PersonalRuntime, expected: tup
     return fds, staged
 
 
-def _verify_project(project_fd: int, package: Package) -> None:
-    # materialize verified these frozen bytes against the screened manifest.
-    files = dict(package.files)
-    directories = {str(parent) for name in files for parent in Path(name).parents}
-    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+def _sealed(stack: ExitStack, data: bytes) -> int:
+    fd = os.memfd_create('crossreview', os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+    stack.callback(os.close, fd)
+    with os.fdopen(fd, 'wb', closefd=False) as stream:
+        stream.write(data)
+    fcntl.fcntl(fd, fcntl.F_ADD_SEALS,
+                fcntl.F_SEAL_WRITE | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SEAL)
+    os.lseek(fd, 0, os.SEEK_SET)
+    return fd
 
-    def visit(parent_fd: int, name: str, relative: str) -> None:
-        directory = os.open(name, flags | os.O_DIRECTORY, dir_fd=parent_fd)
-        try:
-            info = os.fstat(directory)
-            if info.st_mode != (stat.S_IFDIR | 0o500) or info.st_uid != os.getuid():
-                raise Blocked('package_changed')
-            with os.scandir(directory) as entries:
-                for entry in entries:
-                    path = relative + entry.name
-                    if path in directories:
-                        directories.remove(path)
-                        visit(directory, entry.name, path + '/')
-                        continue
-                    data = files.pop(path, None)
-                    if data is None or not entry.is_file(follow_symlinks=False):
-                        raise Blocked('package_changed')
-                    fd = os.open(entry.name, flags, dir_fd=directory)
-                    with os.fdopen(fd, 'rb') as stream:
-                        meta = os.fstat(fd)
-                        if (meta.st_mode != (stat.S_IFREG | 0o400) or meta.st_uid != os.getuid()
-                                or meta.st_nlink != 1 or meta.st_size != len(data)
-                                or stream.read(len(data) + 1) != data):
-                            raise Blocked('package_changed')
-        finally:
-            os.close(directory)
 
-    try:
-        directories.discard('.')
-        visit(project_fd, '.', '')
-    except OSError as exc:
-        raise Blocked('package_changed') from exc
-    if files or directories:
-        raise Blocked('package_changed')
+def _sealed_project(stack: ExitStack, package: Package) -> tuple[int, ...]:
+    # The validated Bubblewrap accepts 9,000 arguments including --args data.
+    # Each file uses three. Reserve 150 for the rest of the launch command.
+    if len(package.files) > 2950:
+        raise Blocked('personal_project_too_large')
+    verify_package(package)
+    fds = []
+    arguments = []
+    for name, data in package.files.items():
+        fd = _sealed(stack, data)
+        fds.append(fd)
+        arguments.extend((b'--file', str(fd).encode(), b'/project/' + name.encode()))
+    # Keep screened paths out of the host argv and create all directories inside
+    # Bubblewrap's private tmpfs. The CLI starts only after its read-only remount.
+    fds.append(_sealed(stack, b''.join(arg + b'\0' for arg in arguments)))
+    return tuple(fds)
+
+
+@dataclass(frozen=True)
+class LaunchAuthorization:
+    """Full dispatch authorization and a final bounded grant/cancellation check."""
+    authorize: Callable[[], bool]
+    current: Callable[[], bool]
+
+    def __call__(self) -> bool:
+        return self.authorize()
 
 
 @contextmanager
@@ -361,29 +358,35 @@ def _confined(package: Package, binary: Path, args: list[str], authorized: Calla
     with _staging(personal=personal is not None) as root:
         with ExitStack() as stack:
             if personal:
-                fds, staged = _personal_mounts(stack, personal, expected, root, package)
-            else:
-                fds = {}
-                materialize(package, root / 'project')
-            command = _command(_BWRAP, root, binary, args, readonly_mounts, personal_fds=fds)
-            if not authorized():
-                raise Blocked('authorization_withdrawn')
-            if personal:
-                def staged_unchanged():
-                    return all(_identity(path.lstat()) == identity for path, identity in staged.items())
+                try:
+                    fds, staged = _personal_mounts(stack, personal, expected, root)
+                    project = _sealed_project(stack, package)
+                    command = _command(_BWRAP, root, binary, args, personal_fds=fds, project_args=project[-1])
+                    if len(command) + 3 * len(package.files) > 9000:
+                        raise Blocked('personal_project_too_large')
+                    pass_fds = (*fds.values(), *project)
+                except OSError as exc:
+                    raise Blocked('staging_failed') from exc
 
-                if not staged_unchanged():
-                    raise Blocked('personal_runtime_changed')
-                _check_profile_mounts(root)
-                _verify_project(fds['/project'], package)
-                # Recheck revocation after walking the staged tree, just before launch.
+                def check_staged():
+                    if any(_identity(path.lstat()) != identity for path, identity in staged.items()):
+                        raise Blocked('personal_runtime_changed')
+
+                check_staged()
                 if not authorized():
                     raise Blocked('authorization_withdrawn')
-                # Bind only the checked objects, even if a pathname changes during startup.
-                if personal.inspect() != expected or not staged_unchanged():
+                _check_profile_mounts(root)
+                if personal.inspect() != expected:
                     raise Blocked('personal_runtime_changed')
-                session = _start(command, root, pass_fds=tuple(fds.values()))
+                check_staged()
+                if isinstance(authorized, LaunchAuthorization) and not authorized.current():
+                    raise Blocked('authorization_withdrawn')
+                session = _start(command, root, pass_fds=pass_fds)
             else:
+                materialize(package, root / 'project')
+                command = _command(_BWRAP, root, binary, args, readonly_mounts)
+                if not authorized():
+                    raise Blocked('authorization_withdrawn')
                 session = _start(command, root)
         try:
             yield session

@@ -10,7 +10,7 @@ from time import monotonic
 
 from .acp import PersonalProvider, doctor_version
 from .contracts import Assignment, Blocked, Host, Json, Outcome, REVIEW_KINDS
-from .isolation import ConfinementCheck
+from .isolation import ConfinementCheck, LaunchAuthorization
 from .provider import (CLI_UNAVAILABLE, MODEL, PREVIEW_LIMIT, PROVIDER,
                        ProviderNotReady, ProviderStatus, blockers,
                        consent_destination, readiness, require_ready)
@@ -303,18 +303,9 @@ class Service:
         def authorized():
             return current() and matches() and current()
 
-        # A personal launch checks the full snapshot, verifies the staged
-        # project, then checks the grant and cancellation again before spawn.
-        recheck_launch = False
-
         def authorize_launch():
-            nonlocal recheck_launch
-            if recheck_launch:
-                recheck_launch = False
-                return current()
             if not authorized():
                 return False
-            recheck_launch = True
             metadata['possibly_disclosed'] = True
             return True
 
@@ -328,7 +319,8 @@ class Service:
         try:
             if not authorized():
                 raise Blocked('authorization_withdrawn')
-            with self.sandbox(package, grant.dest, authorize_launch) as process, _watch(process, current):
+            launch = LaunchAuthorization(authorize_launch, current)
+            with self.sandbox(package, grant.dest, launch) as process, _watch(process, current):
                 reply = self.turn(process, grant.dest, package, authorized, submitted, heartbeat=current)
             if reply.model != grant.dest.model:
                 raise Blocked('model_mismatch')

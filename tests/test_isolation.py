@@ -15,8 +15,9 @@ from crossreview.provider import Destination, settings
 from crossreview.screen import Package, _hash, _json
 
 
-def package(name='rates.py'):
-    files = {name: b'rate = 12\n'}
+def package(name='rates.py', *, files=None):
+    if files is None:
+        files = {name: b'rate = 12\n'}
     manifest = {'files': {name: _hash(data) for name, data in files.items()}, 'excluded': {}}
     prompt, diff = b'{}', _hash(b'')
     return Package(prompt, files, _hash(_json({'prompt': _hash(prompt), 'manifest': manifest, 'diff': diff})), diff, manifest)

@@ -2,7 +2,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 import json
-import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
@@ -10,7 +9,6 @@ import unittest
 from unittest.mock import patch
 
 from crossreview import isolation
-
 from crossreview.provider import personal_destination, personal_status, require_ready
 from crossreview.contracts import Blocked, Host
 from crossreview.repository import resolve
@@ -217,12 +215,12 @@ class PersonalIntegrationTests(SyntheticRuntime):
             self.assertEqual([form.dest for form in self.ask.forms], [self.dest])
             self.assertEqual(self.prompts(), ['ordinary', 'delegate'])
 
-    def test_revocation_and_cancel_during_project_verification_prevent_launch(self):
-        scan = os.scandir
+    def test_revocation_and_cancel_during_final_mount_check_prevent_launch(self):
+        check_mounts = isolation._check_profile_mounts
         start = isolation._start
         for reason in ('cancel', 'disable'):
             cancel = Event()
-            interrupted = False
+            checks = []
             launches = []
 
             def observe(command, root, **kwargs):
@@ -230,26 +228,24 @@ class PersonalIntegrationTests(SyntheticRuntime):
                     launches.append(root)
                 return start(command, root, **kwargs)
 
-            def interrupt(directory):
-                nonlocal interrupted
-                if isinstance(directory, int) and not interrupted:
-                    project = Path(os.readlink(f'/proc/self/fd/{directory}'))
-                    if project.name == 'project' and (project / 'file.txt').exists():
-                        interrupted = True
+            def interrupt(root=None):
+                check_mounts(root)
+                if root:
+                    checks.append(root)
+                    if len(checks) == 2:
                         if reason == 'cancel':
                             cancel.set()
                         else:
                             service.manage(self.host, 'disable', self.fail)
-                return scan(directory)
 
             with (self.subTest(reason=reason), self.assignment_peer() as provider,
-                  patch.object(os, 'scandir', interrupt), patch.object(isolation, '_start', observe)):
+                  patch.object(isolation, '_check_profile_mounts', interrupt), patch.object(isolation, '_start', observe)):
                 service = Service(self.store, provider)
                 host = replace(self.host, request_id=reason)
                 # Give each assignment a different frozen snapshot.
                 (host.primary / 'file.txt').write_text(reason)
                 result = service.execute(host, self.job, self.ask, cancel)
-                self.assertTrue(interrupted)
+                self.assertEqual(len(checks), 2)
                 self.assertEqual(launches, [])
                 self.assertNotEqual(result.state, 'complete')
                 self.assertFalse(self.prompts())

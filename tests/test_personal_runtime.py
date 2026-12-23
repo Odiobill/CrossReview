@@ -1,6 +1,7 @@
 """Synthetic personal CLI, profile and socket in an offline outer namespace."""
 
 from contextlib import contextmanager
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -133,7 +135,7 @@ class PersonalRuntimeTests(SyntheticRuntime):
                 with self.server.accept()[0] as client:
                     self.assertEqual(client.recv(32), b'synthetic')
             self.assertEqual(len(roots), 2)
-            self.assertEqual(calls, ['launch', 'launch'] * 2)
+            self.assertEqual(calls, ['launch', 'launch'])
             self.assertEqual(list(self.profile.iterdir()), [self.profile / 'history'])
 
     def test_cancel_removes_private_profile(self):
@@ -323,16 +325,23 @@ except Blocked as error:
             with provider.sandbox(package(), self.dest, self.fail):
                 self.fail('unexpected launch')
 
+    @contextmanager
+    def track_staging(self):
+        staging = isolation._staging
+        roots = []
+
+        @contextmanager
+        def capture(*, personal=False):
+            with staging(personal=personal) as root:
+                if personal:
+                    roots.append(root)
+                yield root
+
+        with patch.object(isolation, '_staging', capture):
+            yield roots
+
     def test_revocation_after_staging_prevents_launch_and_cleans_up(self):
-        materialize = isolation.materialize
-        staged = []
-
-        def capture(view, directory):
-            if view.files:
-                staged.append(directory.parent)
-            return materialize(view, directory)
-
-        with (self.peer() as provider, patch.object(isolation, 'materialize', capture),
+        with (self.peer() as provider, self.track_staging() as staged,
               self.assertRaisesRegex(Blocked, 'authorization_withdrawn')):
             with provider.sandbox(package(), self.dest, lambda: not staged):
                 self.fail('unexpected launch')
@@ -340,17 +349,9 @@ except Blocked as error:
         self.assertFalse(staged[0].exists())
 
     def test_staged_inputs_rechecked_after_authorization(self):
-        materialize = isolation.materialize
-
-        def capture(view, directory):
-            nonlocal root
-            root = directory.parent
-            return materialize(view, directory)
-
-        for name in ('profile', 'profile/history', 'project', 'settings.json', 'hosts'):
-            root = None
-
+        for name in ('profile', 'profile/history', 'settings.json', 'hosts'):
             def replace():
+                root = roots[0]
                 path = root / name
                 if name == 'profile/history':
                     path.touch()
@@ -359,74 +360,116 @@ except Blocked as error:
                     path.symlink_to(self.profile)
                 return True
 
-            with (self.subTest(name=name), self.peer() as provider,
-                  patch.object(isolation, 'materialize', capture), self.assertRaises(Blocked)):
+            with (self.subTest(name=name), self.peer() as provider, self.track_staging() as roots,
+                  self.assertRaises(Blocked)):
                 with provider.sandbox(package(), self.dest, replace):
                     self.fail('changed input launched')
-            self.assertFalse(root.exists())
+            self.assertFalse(roots[0].exists())
             self.assertTrue((self.profile / 'history').exists())
 
-    def test_nested_changes_during_authorization_prevent_launch(self):
-        materialize = isolation.materialize
+    def test_nested_files_sealed_and_hidden_from_host_argv(self):
+        code = PEER[:PEER.index('    assert shared')] + """
+    files = sorted(p for p in project.rglob('*') if p.is_file())
+    assert len(files) == 1
+    assert os.statvfs(files[0]).f_flag & os.ST_RDONLY
+    print(json.dumps([str(files[0]), files[0].read_text()]), flush=True)
+"""
+        name = 'nested folder/--sensitive-name.py'
+        start = isolation._start
+        sealed = []
 
-        def capture(view, directory):
-            nonlocal project
-            if view.files:
-                project = directory
-            return materialize(view, directory)
+        def observe(command, root, **kwargs):
+            if '--share-net' in command:
+                self.assertNotIn(name, ' '.join(command))
+                for fd in kwargs['pass_fds']:
+                    if 'memfd:' in os.readlink(f'/proc/self/fd/{fd}'):
+                        required = fcntl.F_SEAL_WRITE | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SEAL
+                        self.assertEqual(fcntl.fcntl(fd, fcntl.F_GET_SEALS) & required, required)
+                        sealed.append(fd)
+            return start(command, root, **kwargs)
 
-        for change in ('edit', 'replace', 'unexpected', 'empty', 'symlink', 'fifo', 'missing', 'oversized'):
-            project = None
+        def substitute():
+            # A host tree planted even at final authorization must never reach /project.
+            project = roots[0] / 'project'
+            self.assertFalse(project.exists())
+            (project / name).parent.mkdir(parents=True)
+            (project / name).write_text('unscreened')
+            return True
 
-            def authorize():
-                directory = project / 'nested'
-                child = directory / 'rates.py'
-                directory.chmod(0o700)
-                if change == 'edit':
-                    child.chmod(0o600)
-                    child.write_bytes(b'rate = 99\n')
-                    child.chmod(0o400)
-                elif change == 'oversized':
-                    child.chmod(0o600)
-                    with child.open('ab') as stream:
-                        stream.truncate(128 * 1024 * 1024)
-                    child.chmod(0o400)
-                elif change == 'unexpected':
-                    (directory / 'extra').touch(mode=0o400)
-                elif change == 'empty':
-                    (directory / 'empty').mkdir(mode=0o500)
-                else:
-                    child.unlink()
-                    if change == 'replace':
-                        child.write_bytes(b'rate = 99\n')
-                        child.chmod(0o400)
-                    elif change == 'symlink':
-                        child.symlink_to(self.profile / 'history')
-                    elif change == 'fifo':
-                        os.mkfifo(child, 0o400)
-                directory.chmod(0o500)
-                return True
+        launch = isolation.LaunchAuthorization(lambda: True, substitute)
+        with (self.peer(code) as provider, self.track_staging() as roots, patch.object(isolation, '_start', observe),
+              provider.sandbox(package(name), self.dest, launch) as process):
+            self.assertEqual((roots[0] / 'project' / name).read_text(), 'unscreened')
+            self.assertEqual(json.loads(process.stdout.readline()), ['/project/' + name, 'rate = 12\n'])
+            self.assertGreaterEqual(len(sealed), 2)
+        self.assertFalse(roots[0].exists())
 
-            with (self.subTest(change=change), self.peer() as provider,
-                  patch.object(isolation, 'materialize', capture), self.assertRaisesRegex(Blocked, 'package_changed')):
-                with provider.sandbox(package('nested/rates.py'), self.dest, authorize):
+    def test_personal_project_argument_limit(self):
+        files = {f'sub/file-{i}.py': b'ok' for i in range(2950)}
+        code = PEER[:PEER.index('    assert shared')] + """
+    assert json.loads(input())['method'] == 'initialize'
+    count = sum(p.is_file() for p in project.rglob('*'))
+    print(json.dumps(dict(jsonrpc='2.0', id=1, result=dict(files=count))), flush=True)
+"""
+        with self.peer(code) as provider:
+            for visible in ({}, files):
+                with provider.sandbox(package(files=visible), self.dest, lambda: True) as process:
+                    transport = acp._Transport(process, time.monotonic() + 5)
+                    if visible:
+                        self.assertGreater(transport.input, 1023)
+                        self.assertGreater(transport.output, 1023)
+                    transport.send({'id': 1, 'method': 'initialize'})
+                    self.assertEqual(transport.receive()['result'], {'files': len(visible)})
+            longer = ['-B'] * 150 + isolation._provider_arguments()
+            with (patch.object(isolation, '_provider_arguments', return_value=longer),
+                  self.assertRaisesRegex(Blocked, 'personal_project_too_large')):
+                with provider.sandbox(package(files=files), self.dest, self.fail):
                     self.fail('unexpected launch')
-            self.assertFalse(project.parent.exists())
+            files['one-more.py'] = b'over'
+            with self.assertRaisesRegex(Blocked, 'personal_project_too_large'):
+                with provider.sandbox(package(files=files), self.dest, self.fail):
+                    self.fail('unexpected launch')
 
-    def test_settings_alias_refused_before_authorization(self):
-        materialize = isolation.materialize
+    def test_project_staging_resource_failure_closes_descriptors(self):
+        create = os.memfd_create
+        created = []
 
-        def substitute(view, directory):
-            if view.files:
-                policy = directory.parent / 'settings.json'
-                policy.unlink()
-                policy.symlink_to(self.profile / 'history')
-            return materialize(view, directory)
+        def exhaust(*args, **kwargs):
+            if created:
+                raise OSError('synthetic descriptor limit')
+            created.append(create(*args, **kwargs))
+            return created[0]
 
-        with (self.peer() as provider, patch.object(isolation, 'materialize', substitute),
-              self.assertRaises(Blocked)):
+        with (self.peer() as provider, self.track_staging() as roots, patch.object(os, 'memfd_create', exhaust),
+              self.assertRaisesRegex(Blocked, 'staging_failed')):
             with provider.sandbox(package(), self.dest, self.fail):
                 self.fail('unexpected launch')
+        self.assertFalse(roots[0].exists())
+        with self.assertRaises(OSError):
+            os.fstat(created[0])
+
+    def test_personal_project_rechecks_screening(self):
+        changed = package()
+        changed.files['rates.py'] = b'unscreened'
+        for view in (changed, package('../escape'), package('AGENTS.md'), package('/absolute'),
+                     package(files={'dir': b'ok', 'dir/name': b'ok'})):
+            with self.subTest(view=view), self.peer() as provider, self.assertRaises(Blocked):
+                with provider.sandbox(view, self.dest, self.fail):
+                    self.fail('unsafe package launched')
+
+    def test_settings_alias_refused_before_authorization(self):
+        with self.peer() as provider, self.track_staging() as roots:
+            create = os.memfd_create
+
+            def substitute(*args, **kwargs):
+                policy = roots[0] / 'settings.json'
+                policy.unlink()
+                policy.symlink_to(self.profile / 'history')
+                return create(*args, **kwargs)
+
+            with patch.object(os, 'memfd_create', substitute), self.assertRaises(Blocked):
+                with provider.sandbox(package(), self.dest, self.fail):
+                    self.fail('unexpected launch')
 
     def test_startup_failure_removes_profile(self):
         start = isolation._start
