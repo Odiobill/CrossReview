@@ -1,10 +1,12 @@
 from dataclasses import replace
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from crossreview.contracts import Blocked
-from crossreview.repository import resolve
+from crossreview.repository import git, resolve
 from crossreview.snapshot import freeze, unchanged
 from tests.cases import case
 from tests.repos import make_repo, link, run
@@ -88,6 +90,43 @@ class SnapshotTests(unittest.TestCase):
             with self.assertRaises(Blocked):
                 freeze(resolve(self.a, None), self.job(target_mode='working', untracked_paths=(selected,)))
 
+    def test_working_selection_and_staleness_never_run_clean_filter(self):
+        (self.a / '.git/info/attributes').write_text('file.txt filter=marker\n')
+        run(self.a, 'config', 'filter.marker.clean', "touch filter-ran; printf 'synthetic\\n'")
+        source = self.a / 'file.txt'
+        marker = self.a / 'filter-ran'
+        source.write_bytes(b'changed12\n')
+        snap = freeze(resolve(self.a, None), self.job(target_mode='working'))
+        self.assertFalse(marker.exists())
+        self.assertEqual(snap.files, {'file.txt': b'changed12\n'})
+        self.assertIn(b'+changed12', snap.diff)
+        self.assertTrue(unchanged(snap))
+        source.write_bytes(b'changed34\n')
+        self.assertFalse(unchanged(snap))
+        self.assertFalse(marker.exists())
+
+    def test_unrecognized_index_metadata_fails_closed(self):
+        def changed_format(root, *args):
+            if args[0] == 'ls-files':
+                return git(root, 'ls-files', '-v', '--stage', '-z')
+            return git(root, *args)
+        with (patch('crossreview.snapshot.git', changed_format),
+              self.assertRaisesRegex(Blocked, 'unsupported_index')):
+            freeze(resolve(self.a, None), self.job(target_mode='working'))
+
+    def test_metadata_discovery_preserves_unusual_names_and_checks_ctime(self):
+        name = 'tab\t newline\n  size: 12'
+        source = self.a / name
+        source.write_text('before')
+        run(self.a, 'add', name)
+        run(self.a, 'commit', '-qm', 'odd path')
+        old = source.stat()
+        source.write_text('edited')
+        os.utime(source, ns=(old.st_atime_ns, old.st_mtime_ns))
+        job = replace(self.job(target_mode='working'), base='HEAD')
+        snap = freeze(resolve(self.a, None), job)
+        self.assertEqual(snap.files, {name: b'edited'})
+
     def test_working_staleness_despite_index_hints(self):
         for flag in ('assume-unchanged', 'skip-worktree'):
             with self.subTest(flag=flag):
@@ -134,11 +173,20 @@ class SnapshotTests(unittest.TestCase):
         link.unlink()
         link.symlink_to('file.txt')
         job = replace(self.job(target_mode='working'), base='HEAD')
-        try:
-            snap = freeze(resolve(self.a, None), job)
-        except Blocked as error:
-            self.fail(f'unrelated symlink blocked the review: {error.code}')
-        self.assertEqual(snap.diff, b'')
+        for flag in ('assume-unchanged', 'skip-worktree'):
+            with self.subTest(flag=flag):
+                run(self.a, 'update-index', '--' + flag, 'link')
+                try:
+                    snap = freeze(resolve(self.a, None), job)
+                except Blocked as error:
+                    self.fail(f'unrelated symlink blocked the review: {error.code}')
+                finally:
+                    run(self.a, 'update-index', '--no-' + flag, 'link')
+                self.assertEqual(snap.diff, b'')
+        link.unlink()
+        link.symlink_to('elsewhere')
+        with self.assertRaisesRegex(Blocked, 'unsupported_file'):
+            freeze(resolve(self.a, None), job)
 
     def test_staged_deletion_does_not_read_untracked_replacement(self):
         run(self.a, 'rm', '--cached', 'file.txt')

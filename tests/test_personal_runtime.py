@@ -54,7 +54,7 @@ import json, os, sys
 from pathlib import Path
 profile = Path.home() / '.gemini/antigravity-cli'
 (profile / 'cache').write_text('updated')
-print(json.dumps([sys.argv, os.getcwd(), os.getenv('PWD'), os.getenv('PROFILE_MARKER'),
+print(json.dumps([[str(Path(sys.argv[0]).resolve()), *sys.argv[1:]], os.getcwd(), os.getenv('PWD'), os.getenv('PROFILE_MARKER'),
                   os.getenv('AGY_CLI_DISABLE_AUTO_UPDATE'), (profile / 'history').read_text(),
                   Path('ignored').read_text()]), flush=True)
 """
@@ -107,6 +107,17 @@ print(json.dumps([sys.argv, os.getcwd(), os.getenv('PWD'), os.getenv('PROFILE_MA
             with self.candidate().launch(self.home, self.dest, authorization):
                 self.fail('unexpected launch')
         self.assertFalse(disclosed)
+
+    def test_replacement_during_final_grant_check_cannot_change_executable(self):
+        def replace_binary():
+            self.cli.rename(self.home / 'pinned')
+            shutil.copy('/usr/bin/false', self.cli)
+            return True
+
+        authorization = isolation.LaunchAuthorization(lambda: True, replace_binary)
+        with (self.peer("print('original', flush=True)") as provider,
+              provider.launch(self.home, self.dest, authorization) as child):
+            self.assertEqual(child.stdout.readline(), b'original\n')
 
     def test_authorization_and_installation_rechecked_before_launch(self):
         def replace_binary():

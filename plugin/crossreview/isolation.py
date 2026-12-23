@@ -33,6 +33,17 @@ class _PersonalRuntime:
             raise Blocked('untrusted_installation')
         return info.st_dev, info.st_ino, info.st_ctime_ns
 
+    @contextmanager
+    def pinned(self, expected: tuple[int, int, int]):
+        fd = os.open(self.binary, os.O_PATH | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(fd)
+            if (info.st_dev, info.st_ino, info.st_ctime_ns) != expected:
+                raise Blocked('personal_runtime_changed')
+            yield fd
+        finally:
+            os.close(fd)
+
 
 @dataclass
 class SessionProcess:
@@ -68,13 +79,16 @@ def _terminate(process: subprocess.Popen) -> None:
     process.wait(timeout=2)
 
 
-def _start(command: list[str], root: Path, *, native: bool = False) -> SessionProcess:
+def _start(command: list[str], root: Path, *, binary_fd: int | None = None) -> SessionProcess:
+    native = binary_fd is not None
     env = dict(os.environ, AGY_CLI_DISABLE_AUTO_UPDATE='1', PWD=str(root)) if native else {}
     failure = 'provider_startup_failed' if native else 'confinement_startup_failed'
     try:
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, start_new_session=True, env=env,
-                                   cwd=root if native else None)
+                                   cwd=root if native else None,
+                                   executable=f'/proc/self/fd/{binary_fd}' if native else None,
+                                   pass_fds=(binary_fd,) if native else ())
     except OSError as exc:
         raise Blocked(failure) from exc
 

@@ -515,8 +515,9 @@ class PersonalProvider:
             isolation.LaunchAuthorization(authorized, authorized))
         _authorization(launch.authorize)
         require_ready(self.inspect_provider())
-        _authorization(launch.confirm)
-        process = isolation._start(command, root, native=True)
+        with self._candidate.pinned(self._expected) as binary_fd:
+            _authorization(launch.confirm)
+            process = isolation._start(command, root, binary_fd=binary_fd)
         try:
             yield process
         finally:

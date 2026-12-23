@@ -1,11 +1,13 @@
 """Freeze explicitly selected Git and worktree material before disclosure."""
 
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 import difflib
 import hashlib
 import json
 import os
 from pathlib import PurePosixPath
+import re
 import stat
 
 from .contracts import Assignment, Blocked
@@ -49,7 +51,8 @@ def _path(name: str) -> tuple[str, ...]:
     return path.parts
 
 
-def _read(repo: Repo, name: str, missing: bool = False) -> tuple[bytes, str] | None:
+@contextmanager
+def _parent(repo: Repo, name: str):
     parts = _path(name)
     directory = os.open(repo.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
@@ -63,23 +66,29 @@ def _read(repo: Repo, name: str, missing: bool = False) -> tuple[bytes, str] | N
                 pass
             else:
                 raise Blocked('nested_repository')
-        descriptor = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
-        with os.fdopen(descriptor, 'rb') as stream:
-            info = os.fstat(stream.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_BYTES:
-                raise Blocked('unsupported_file')
-            contents = stream.read(MAX_BYTES + 1)
-            if len(contents) > MAX_BYTES:
-                raise Blocked('snapshot_too_large')
-            return contents, '100755' if info.st_mode & stat.S_IXUSR else '100644'
+        yield directory, parts[-1]
+    finally:
+        os.close(directory)
+
+
+def _read(repo: Repo, name: str, missing: bool = False) -> tuple[bytes, str] | None:
+    try:
+        with _parent(repo, name) as (directory, leaf):
+            descriptor = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            with os.fdopen(descriptor, 'rb') as stream:
+                info = os.fstat(stream.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_BYTES:
+                    raise Blocked('unsupported_file')
+                contents = stream.read(MAX_BYTES + 1)
+                if len(contents) > MAX_BYTES:
+                    raise Blocked('snapshot_too_large')
+                return contents, '100755' if info.st_mode & stat.S_IXUSR else '100644'
     except FileNotFoundError as exc:
         if missing:
             return None
         raise Blocked('missing_material') from exc
     except OSError as exc:
         raise Blocked('unsupported_file') from exc
-    finally:
-        os.close(directory)
 
 
 def _revision(repo: Repo, ref: str) -> str:
@@ -110,6 +119,73 @@ def _blob(repo: Repo, tree: dict[str, tuple[str, str]], name: str) -> tuple[byte
     return git(repo.root, 'cat-file', 'blob', oid), mode
 
 
+# Git may change the ls-files --debug layout. Reject unfamiliar layouts
+# instead of losing paths. Only NUL delimits the end of each name.
+_INDEX_ENTRY = re.compile(
+    rb'([HhSs]) ([0-7]{6}) ([0-9a-f]{40}(?:[0-9a-f]{24})?) 0\t([^\0]+)\0'
+    rb'  ctime: (\d+):(\d+)\n  mtime: (\d+):(\d+)\n'
+    rb'  dev: \d+\tino: \d+\n  uid: \d+\tgid: \d+\n  size: (\d+)\tflags: [0-9a-f]+\n')
+
+
+def _index(repo: Repo):
+    listing = git(repo.root, 'ls-files', '-v', '--stage', '--debug', '-z')
+    offset = 0
+    while offset < len(listing):
+        entry = _INDEX_ENTRY.match(listing, offset)
+        if not entry:
+            raise Blocked('unsupported_index')
+        flag, mode, oid, path, cs, cn, ms, mn, size = entry.groups()
+        times = int(cs) * 10**9 + int(cn), int(ms) * 10**9 + int(mn), int(size)
+        yield os.fsdecode(path), (mode.decode(), oid.decode()), flag.upper() == b'S', times
+        offset = entry.end()
+
+
+def _matches_blob(repo: Repo, name: str, expected: tuple[str, str]) -> bool:
+    """Compare raw stat-dirty bytes without running Git filters or staging a file."""
+    mode, oid = expected
+    digest = hashlib.sha256() if len(oid) == 64 else hashlib.sha1(usedforsecurity=False)
+    with _parent(repo, name) as (directory, leaf):
+        info = os.stat(leaf, dir_fd=directory, follow_symlinks=False)
+        if stat.S_ISLNK(info.st_mode) and mode == '120000':
+            target = os.readlink(os.fsencode(leaf), dir_fd=directory)
+            digest.update(f'blob {len(target)}\0'.encode() + target)
+        elif stat.S_ISREG(info.st_mode) and mode == ('100755' if info.st_mode & stat.S_IXUSR else '100644'):
+            fd = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            with os.fdopen(fd, 'rb') as stream:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode):
+                    raise Blocked('unsupported_file')
+                digest.update(f'blob {info.st_size}\0'.encode())
+                for chunk in iter(lambda: stream.read(65536), b''):
+                    digest.update(chunk)
+        else:
+            return False
+    return digest.hexdigest() == oid
+
+
+def _working(repo: Repo, prior: dict[str, tuple[str, str]]):
+    # A working-tree Git diff can execute configured clean/process filters
+    # before consent. Compare cached stat information and raw candidates instead.
+    tracked, sparse, changed = set(), {}, set()
+    for name, indexed, skip, cached in _index(repo):
+        tracked.add(name)
+        old = prior.get(name)
+        try:
+            info = (repo.root / name).lstat()
+        except FileNotFoundError:
+            if skip:
+                sparse[name] = indexed
+            if old != sparse.get(name):
+                changed.add(name)
+            continue
+        if old == indexed and (cached == (info.st_ctime_ns, info.st_mtime_ns, info.st_size)
+                               or indexed[0] == '160000' and stat.S_ISDIR(info.st_mode)):
+            continue
+        if old is None or not _matches_blob(repo, name, old):
+            changed.add(name)
+    return tracked, sparse, changed | (prior.keys() - tracked)
+
+
 def freeze(repo: Repo, job: Assignment) -> Snapshot:
     if resolve(repo.root, repo.worktree_id) != repo or job.worktree_id not in (None, repo.worktree_id):
         raise Blocked('repository_changed')
@@ -136,30 +212,11 @@ def freeze(repo: Repo, job: Assignment) -> Snapshot:
     untracked = set(job.untracked_paths)
     changed = set()
     if job.target_mode == 'working':
-        # Git reconciles stat-only changes before reporting paths. Read actual
-        # working bytes below, including edits normally hidden by index hints.
-        names = git(repo.root, 'diff', '--name-only', '--no-renames', '-z', base, '--')
-        changed = {os.fsdecode(name) for name in names.split(b'\0') if name} | untracked
-        entries = git(repo.root, 'ls-files', '-v', '--stage', '-z').split(b'\0')
-        tracked = set()
-        sparse = {}
-        for entry in entries:
-            if not entry:
-                continue
-            metadata, path = entry.split(b'\t', 1)
-            flag, name = metadata[:1], os.fsdecode(path)
-            tracked.add(name)
-            if flag.upper() == b'S' and not os.path.lexists(repo.root / name):
-                # An omitted sparse path has its index value, even if the
-                # index or HEAD differs from the requested comparison base.
-                _, mode, oid, stage = metadata.decode('ascii').split()
-                if stage != '0':
-                    raise Blocked('unsupported_file')
-                sparse[name] = (mode, oid)
-                if sparse[name] != prior.get(name):
-                    changed.add(name)
-            elif flag.islower() or flag == b'S':
-                changed.add(name)
+        try:
+            tracked, sparse, changed = _working(repo, prior)
+        except OSError as exc:
+            raise Blocked('unsupported_file') from exc
+        changed |= untracked
         if untracked & tracked or context - tracked - untracked:
             raise Blocked('invalid_scope')
     else:

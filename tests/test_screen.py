@@ -49,6 +49,8 @@ class ScreenTests(unittest.TestCase):
         (self.repo / 'private.txt').write_bytes(SECRET)
         run(self.repo, 'add', '.')
         run(self.repo, 'commit', '-qm', 'unrelated material')
+        run(self.repo, 'update-index', '--assume-unchanged', *(str(i) for i in range(5000)))
+        run(self.repo, 'update-index', '--skip-worktree', *(str(i) for i in range(5000, 10001)))
         for index in range(10001):
             (self.repo / str(index)).touch()
         (self.repo / 'file.txt').write_text('updated')
