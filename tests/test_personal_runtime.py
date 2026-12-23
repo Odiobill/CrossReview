@@ -19,11 +19,12 @@ from tests.test_isolation import package
 
 
 # The anonymous probe and the personal turn execute the same fixture.
-PEER = """
+PEER = r"""
 import json, os, socket, sys
 from pathlib import Path
 home = Path.home()
-profile = home / 'profile'
+profile = home / '.gemini/antigravity-cli'
+assert not (home / 'profile').exists()
 bus = Path('/run/session/bus')
 address = os.environ.get('DBUS_SESSION_BUS_ADDRESS')
 project = Path('/project')
@@ -31,7 +32,14 @@ shared = os.readlink('/proc/self/ns/net') == sys.argv[1]
 assert home == Path('/home/session')
 assert all(not Path(name).exists() for name in sys.argv[2:])
 assert json.loads((home / 'settings.json').read_text())['useG1Credits'] is False
+files = {
+    Path('/etc/hosts'): '127.0.0.1 localhost\n::1 localhost\n',
+    Path('/etc/resolv.conf'): 'nameserver 192.0.2.1\n',
+    Path('/etc/ssl/cert.pem'): 'test CA',
+    Path('/etc/ssl/certs/ca-certificates.crt'): 'test CA',
+}
 if not profile.exists():
+    assert not Path('/etc').exists() and not (home / '.gemini').exists()
     assert not shared and not bus.exists() and not address and not list(project.iterdir())
     assert json.loads(input())['method'] == 'initialize'
     print(json.dumps(dict(jsonrpc='2.0', id=1, result=dict(protocolVersion=1,
@@ -42,9 +50,15 @@ else:
     with socket.socket(socket.AF_UNIX) as client:
         client.connect(str(bus))
         client.sendall(b'synthetic')
-    assert (profile / 'private').read_text() == 'fake'
+    assert {p for p in Path('/etc').rglob('*') if not p.is_dir()} == set(files)
+    assert all(p.read_text() == expected for p, expected in files.items())
+    assert profile.stat().st_mode & 0o777 == 0o700
+    assert list(profile.iterdir()) == [profile / 'settings.json']
+    assert (profile / 'settings.json').read_bytes() == (home / 'settings.json').read_bytes()
     (profile / 'cache').write_text('refresh')
-    for path in (project / 'rates.py', project / 'new', home / 'settings.json'):
+    (profile / 'alias').symlink_to(sys.argv[2])
+    for path in (project / 'rates.py', project / 'new', home / 'settings.json', profile / 'settings.json', *files):
+        assert os.statvfs(path if path.exists() else project).f_flag & os.ST_RDONLY
         try:
             path.write_text('mutated')
         except OSError:
@@ -60,9 +74,20 @@ class SyntheticRuntime(unittest.TestCase):
         self.cli = self.home / '.local/bin/agy'
         self.cli.parent.mkdir(parents=True)
         shutil.copy('/usr/bin/python3', self.cli)
-        self.profile = self.home / 'synthetic-profile'
-        self.profile.mkdir(mode=0o700)
-        (self.profile / 'private').write_text('fake')
+        self.profile = self.home / '.gemini/antigravity-cli'
+        self.profile.mkdir(mode=0o700, parents=True)
+        (self.profile / 'history').write_text('synthetic private data')
+        self.etc = self.home / 'etc'
+        (self.etc / 'ssl').mkdir(parents=True)
+        (self.etc / 'ca-certificates').mkdir()
+        self.resolver = self.etc / 'resolv.conf'
+        self.resolver.write_text('nameserver 192.0.2.1\n')
+        self.bundle = self.etc / 'ca-certificates/test.pem'
+        self.bundle.write_text('test CA')
+        self.pem = self.etc / 'ssl/cert.pem'
+        self.pem.symlink_to(self.bundle)
+        self.enterContext(patch.object(isolation, '_ETC', self.etc))
+        self.enterContext(patch.object(isolation, '_SYSTEM_UID', os.getuid()))
         self.bus = self.home / 'runtime/bus'
         self.bus.parent.mkdir(mode=0o700)
         self.server = self.enterContext(socket.socket(socket.AF_UNIX))
@@ -73,7 +98,7 @@ class SyntheticRuntime(unittest.TestCase):
         self.dest = personal_destination()
 
     def candidate(self):
-        return acp.PersonalProvider(isolation._PersonalRuntime(self.cli, self.profile, self.bus))
+        return acp.PersonalProvider(isolation._PersonalRuntime(self.cli, self.bus))
 
     @contextmanager
     def peer(self, code=PEER):
@@ -97,12 +122,61 @@ class PersonalRuntimeTests(SyntheticRuntime):
             self.assertEqual(require_ready(status), self.dest)
             self.assertIsNone(status.credits_protected)
             calls = []
-            with provider.sandbox(package(), self.dest, lambda: not calls.append('launch')) as process:
-                self.assertEqual(json.loads(process.stdout.readline()), ['rates.py'])
-            self.assertEqual(calls, ['launch'])
-            self.assertEqual((self.profile / 'cache').read_text(), 'refresh')
-            with self.server.accept()[0] as client:
-                self.assertEqual(client.recv(32), b'synthetic')
+            roots = set()
+            for _ in range(2):
+                with provider.sandbox(package(), self.dest, lambda: not calls.append('launch')) as process:
+                    self.assertEqual(process.stdout.readline().strip(), b'["rates.py"]')
+                    roots.add(process.staging)
+                    self.assertEqual((process.staging / 'profile/cache').read_text(), 'refresh')
+                self.assertFalse(process.staging.exists())
+                self.assertTrue((self.home / 'checkout').exists())
+                with self.server.accept()[0] as client:
+                    self.assertEqual(client.recv(32), b'synthetic')
+            self.assertEqual(len(roots), 2)
+            self.assertEqual(calls, ['launch', 'launch'])
+            self.assertEqual(list(self.profile.iterdir()), [self.profile / 'history'])
+
+    def test_cancel_removes_private_profile(self):
+        with self.peer() as provider, self.assertRaisesRegex(RuntimeError, 'cancel'):
+            with provider.sandbox(package(), self.dest, lambda: True) as process:
+                self.assertEqual(process.stdout.readline().strip(), b'["rates.py"]')
+                raise RuntimeError('cancel')
+        self.assertFalse(process.staging.exists())
+        self.assertTrue((self.home / 'checkout').exists())
+
+    def test_system_file_refusals(self):
+        def refused():
+            self.assertIn('unsafe_personal_runtime', self.candidate().inspect_provider().reasons)
+
+        for path in (self.resolver, self.bundle, self.etc / 'ssl', self.bundle.parent):
+            with self.subTest(path=path):
+                mode = path.stat().st_mode
+                path.chmod(0o777)
+                refused()
+                path.chmod(mode)
+        for path in (self.resolver, self.bundle):
+            with self.subTest(path=path):
+                old = path.with_suffix('.old')
+                path.rename(old)
+                refused()
+                path.mkdir()
+                refused()
+                path.rmdir()
+                path.touch()
+                refused()
+                path.unlink()
+                path.hardlink_to(old)
+                refused()
+                path.unlink()
+                old.rename(path)
+        self.pem.unlink()
+        self.pem.symlink_to(self.profile / 'history')
+        refused()
+        self.pem.unlink()
+        self.pem.symlink_to(self.bundle)
+        self.resolver.unlink()
+        self.resolver.symlink_to(self.bundle)
+        refused()
 
     def test_personal_runtime_refusal(self):
         def refused(provider):
@@ -113,23 +187,24 @@ class PersonalRuntimeTests(SyntheticRuntime):
 
         self.assertIn('personal_runtime_unvalidated', acp.PersonalProvider().inspect_provider().reasons)
         refused(acp.PersonalProvider())
+        with self.assertRaises(TypeError):
+            isolation._PersonalRuntime(self.cli, self.profile, self.bus)
         for unsafe in (self.home, self.bus.parent, self.home / 'absent', Path('relative'),
-                       self.profile / '..' / self.profile.name):
+                       self.bus.parent / '..' / 'runtime/bus'):
             with self.subTest(path=unsafe):
-                refused(acp.PersonalProvider(isolation._PersonalRuntime(self.cli, unsafe, self.bus)))
-        for path in (self.profile / '.git', self.profile / 'nested/.git', self.bus.parent / '.git'):
-            path.parent.mkdir(exist_ok=True)
-            path.touch()
-            refused(self.candidate())
-            path.unlink()
+                refused(acp.PersonalProvider(isolation._PersonalRuntime(self.cli, unsafe)))
+        git = self.bus.parent / '.git'
+        git.touch()
+        refused(self.candidate())
+        git.unlink()
         with patch.dict(os.environ, PATH=str(self.cli.parent)):
             refused(self.candidate())
-        for path in (self.profile, self.bus.parent, self.cli):
+        for path in (self.bus.parent, self.cli):
             with self.subTest(path=path):
                 path.chmod(0o777)
                 refused(self.candidate())
                 path.chmod(0o700)
-        for path in (self.bus, self.profile, self.cli):
+        for path in (self.bus, self.cli):
             moved = path.with_suffix('.real')
             path.rename(moved)
             refused(self.candidate())
@@ -137,7 +212,7 @@ class PersonalRuntimeTests(SyntheticRuntime):
             refused(self.candidate())
             path.unlink()
             moved.rename(path)
-        for path in (self.cli, self.bus, self.profile / 'private'):
+        for path in (self.cli, self.bus):
             alias = self.home / 'alias'
             alias.hardlink_to(path)
             refused(self.candidate())
@@ -154,25 +229,31 @@ class PersonalRuntimeTests(SyntheticRuntime):
         (source.parent / '.git').mkdir()
         (source / 'cache').mkdir(mode=0o700)
         (source / 'cache/live').write_text('unscreened')
-        parent = self.home / 'settings dir'
-        parent.mkdir()
-        nested = self.profile / 'nested'
+        (source / 'test.pem').write_text('unscreened')
+        staging = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='settings dir ', dir='/tmp')))
+        nested = staging / 'profile'
         nested.mkdir()
         probe = """
+import os
 import sys
 from pathlib import Path
-from crossreview import acp, isolation
-home = Path.home()
-profile, alias = map(Path, sys.argv[1:])
-assert alias.samefile(home / 'repo/private') and alias.stat().st_dev == home.stat().st_dev
-runtime = isolation._PersonalRuntime(home / '.local/bin/agy', profile, home / 'runtime/bus')
-print(acp.PersonalProvider(runtime).inspect_provider().reasons)
+from crossreview import isolation
+from crossreview.contracts import Blocked
+root, alias = map(Path, sys.argv[1:])
+isolation._ETC = Path.home() / 'etc'
+isolation._SYSTEM_UID = os.getuid()
+assert alias.samefile(Path.home() / 'repo/private') and alias.stat().st_dev == Path.home().stat().st_dev
+try:
+    isolation._check_profile_mounts(root)
+except Blocked as error:
+    print(error.code)
 """
-        for alias, profile in ((self.profile, self.profile), (nested, self.profile), (parent, parent / 'cache')):
+        for alias, root in ((staging, staging), (nested, staging), (staging, staging / 'cache'),
+                            (self.bundle.parent, staging)):
             with self.subTest(alias=alias):
                 result = subprocess.run(['/usr/bin/bwrap', '--unshare-net', '--die-with-parent',
                                          '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc',
-                                         '--bind', source, alias, sys.executable, '-B', '-c', probe, profile, alias],
+                                         '--bind', source, alias, sys.executable, '-B', '-c', probe, root, alias],
                                         check=True, capture_output=True, text=True, timeout=5)
                 self.assertIn('unsafe_personal_runtime', result.stdout)
 
@@ -193,63 +274,122 @@ print(acp.PersonalProvider(runtime).inspect_provider().reasons)
             with provider.sandbox(package(), self.dest, self.fail):
                 self.fail('unexpected launch')
 
-    def test_staging_alias_refused_before_project_write(self):
+    def test_ambient_tempdir_cannot_select_profile_or_checkout(self):
         target = self.profile / 'tmp'
         target.mkdir()
         alias = self.home / 'scratch'
         alias.symlink_to(target)
+        repo = self.home / 'repo'
+        (repo / '.git').mkdir(parents=True)
+        with self.peer() as provider:
+            for tmp in (target, alias, repo):
+                with (self.subTest(tmp=tmp), patch.dict(os.environ, TMPDIR=str(tmp)),
+                      patch.object(tempfile, 'tempdir', None),
+                      provider.sandbox(package(), self.dest, lambda: True) as process):
+                    self.assertFalse(process.staging.resolve().is_relative_to(self.home))
+                    self.assertEqual(process.stdout.readline().strip(), b'["rates.py"]')
+
+    def test_unsafe_staging_refused_before_project_write(self):
+        staging = isolation._staging
         materialize = isolation.materialize
 
+        @contextmanager
+        def in_checkout():
+            with staging() as root:
+                (root / '.git').touch()
+                yield root
+
         def guard(view, directory):
-            if view.files and directory.resolve().is_relative_to(self.profile):
-                self.fail('screened project staged under writable profile')
+            if view.files:
+                self.fail('materialized a screened project in an unsafe directory')
             return materialize(view, directory)
 
-        for tmp in (target, alias):
-            with (self.subTest(tmp=tmp), self.peer() as provider, patch.dict(os.environ, TMPDIR=str(tmp)),
-                  patch.object(tempfile, 'tempdir', None), patch.object(isolation, 'materialize', guard),
-                  self.assertRaisesRegex(Blocked, 'unsafe_personal_runtime')):
-                with provider.sandbox(package(), self.dest, self.fail):
-                    self.fail('unexpected launch')
+        with (self.peer() as provider, patch.object(isolation, '_staging', in_checkout),
+              patch.object(isolation, 'materialize', guard), self.assertRaisesRegex(Blocked, 'unsafe_personal_runtime')):
+            with provider.sandbox(package(), self.dest, self.fail):
+                self.fail('unexpected launch')
 
-    def test_revocation_during_profile_scan_prevents_launch(self):
-        iterdir = Path.iterdir
-        for after_authorization in (False, True):
-            permitted = True
-            checked = False
+    def test_revocation_after_staging_prevents_launch_and_cleans_up(self):
+        materialize = isolation.materialize
+        staged = []
 
-            def authorized():
-                nonlocal checked
-                checked = True
-                return permitted
+        def capture(view, directory):
+            if view.files:
+                staged.append(directory.parent)
+            return materialize(view, directory)
 
-            def revoke_on_scan(path):
-                nonlocal permitted
-                if path == self.profile and checked == after_authorization:
-                    permitted = False
-                return iterdir(path)
+        with (self.peer() as provider, patch.object(isolation, 'materialize', capture),
+              self.assertRaisesRegex(Blocked, 'authorization_withdrawn')):
+            with provider.sandbox(package(), self.dest, lambda: not staged):
+                self.fail('unexpected launch')
+        self.assertEqual(len(staged), 1)
+        self.assertFalse(staged[0].exists())
 
-            with (self.subTest(after_authorization=after_authorization), self.peer() as provider,
-                  patch.object(Path, 'iterdir', revoke_on_scan)):
-                try:
-                    with provider.sandbox(package(), self.dest, authorized):
-                        self.assertTrue(permitted, 'launched after revocation during profile scan')
-                        self.assertTrue(after_authorization)
-                except Blocked as error:
-                    self.assertEqual(error.code, 'authorization_withdrawn')
-                    self.assertFalse(permitted)
-                self.assertTrue(checked)
+    def test_staged_inputs_rechecked_after_authorization(self):
+        materialize = isolation.materialize
+
+        def capture(view, directory):
+            nonlocal root
+            root = directory.parent
+            return materialize(view, directory)
+
+        for name in ('profile', 'profile/history', 'project', 'settings.json', 'hosts'):
+            root = None
+
+            def replace():
+                path = root / name
+                if name == 'profile/history':
+                    path.touch()
+                else:
+                    path.rename(root / 'moved')
+                    path.symlink_to(self.profile)
+                return True
+
+            with (self.subTest(name=name), self.peer() as provider,
+                  patch.object(isolation, 'materialize', capture), self.assertRaises(Blocked)):
+                with provider.sandbox(package(), self.dest, replace):
+                    self.fail('changed input launched')
+            self.assertFalse(root.exists())
+            self.assertTrue((self.profile / 'history').exists())
+
+    def test_settings_alias_refused_before_authorization(self):
+        materialize = isolation.materialize
+
+        def substitute(view, directory):
+            if view.files:
+                policy = directory.parent / 'settings.json'
+                policy.unlink()
+                policy.symlink_to(self.profile / 'history')
+            return materialize(view, directory)
+
+        with (self.peer() as provider, patch.object(isolation, 'materialize', substitute),
+              self.assertRaises(Blocked)):
+            with provider.sandbox(package(), self.dest, self.fail):
+                self.fail('unexpected launch')
+
+    def test_startup_failure_removes_profile(self):
+        start = isolation._start
+        staged = []
+
+        def fail_personal(command, root, **kwargs):
+            if '--share-net' in command:
+                staged.append(root)
+                self.assertTrue((root / 'profile').is_dir())
+                raise Blocked('confinement_startup_failed')
+            return start(command, root, **kwargs)
+
+        with (self.peer() as provider, patch.object(isolation, '_start', fail_personal),
+              self.assertRaisesRegex(Blocked, 'confinement_startup_failed')):
+            with provider.sandbox(package(), self.dest, lambda: True):
+                self.fail('unexpected launch')
+        self.assertEqual(len(staged), 1)
+        self.assertFalse(staged[0].exists())
 
     def test_runtime_changes_before_launch(self):
         provider = self.candidate()
         with self.cli.open('ab') as stream:
             stream.write(b'changed')
         self.assertIn('personal_runtime_changed', provider.inspect_provider().reasons)
-        with self.peer() as provider:
-            (self.profile / 'alias').symlink_to(self.home)
-            with self.assertRaises(Blocked):
-                with provider.sandbox(package(), self.dest, self.fail):
-                    self.fail('unexpected launch')
 
     def test_missing_isolation_or_wrong_version_prevents_exposure(self):
         with patch.object(isolation, 'confinement_status', return_value='namespace_unavailable'):
@@ -266,13 +406,14 @@ print(acp.PersonalProvider(runtime).inspect_provider().reasons)
             with self.assertRaisesRegex(Blocked, 'authorization_withdrawn'):
                 with provider.sandbox(package(), self.dest, lambda: False):
                     self.fail('unexpected launch')
-        for path in (self.cli, self.profile):
+        for path in (self.cli, self.resolver, self.bundle, self.bus):
             def replace():
                 path.rename(path.with_suffix('.old'))
-                if path == self.cli:
-                    shutil.copy('/usr/bin/python3', path)
+                if path == self.bus:
+                    replacement = self.enterContext(socket.socket(socket.AF_UNIX))
+                    replacement.bind(str(path))
                 else:
-                    path.mkdir(mode=0o700)
+                    shutil.copy(path.with_suffix('.old'), path)
                 return True
 
             with self.subTest(path=path), self.peer() as provider, self.assertRaises(Blocked):

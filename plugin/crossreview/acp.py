@@ -424,7 +424,7 @@ class PersonalProvider:
         if candidate is not None:
             try:
                 self._expected = candidate.inspect()
-                candidate.check_profile()
+                isolation._check_profile_mounts()
             except Blocked as error:
                 self._blocked = error.code
             except (OSError, RuntimeError, ValueError):

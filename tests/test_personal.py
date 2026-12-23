@@ -172,7 +172,17 @@ class PersonalIntegrationTests(SyntheticRuntime):
         self.job = replace(case('ordinary'), base='HEAD', head=None, target_mode='working', context_paths=())
         self.store = Store(self.home / 'private/state')
         self.ask = Decisions('accept')
-        self.log = self.profile / 'prompts'
+
+    def prompts(self):
+        prompts = []
+        self.server.setblocking(False)
+        while True:
+            try:
+                client, _ = self.server.accept()
+            except BlockingIOError:
+                return prompts
+            with client:
+                prompts.append(client.recv(32).decode())
 
     def assignment_peer(self, version='1.6.1', model='gemini-4-neon-high'):
         fixtures = Path(__file__).with_name('fixtures')
@@ -201,7 +211,7 @@ class PersonalIntegrationTests(SyntheticRuntime):
                 self.assertEqual((duplicate.state, duplicate.route), ('pending', 'none'))
                 self.assertEqual(duplicate.receipt_id, outcome.receipt_id)
             self.assertEqual([form.dest for form in self.ask.forms], [self.dest])
-            self.assertEqual(self.log.read_text().splitlines(), ['ordinary', 'delegate'])
+            self.assertEqual(self.prompts(), ['ordinary', 'delegate'])
 
     def test_matching_anonymous_version_cannot_activate_a_saved_grant(self):
         with self.assignment_peer() as provider:
@@ -219,7 +229,7 @@ class PersonalIntegrationTests(SyntheticRuntime):
             self.assertIn('personal_runtime_unvalidated', outcome.limitations)
             self.assertEqual(outcome.route, 'native')
             self.assertIsNone(outcome.metadata)
-            self.assertFalse(self.log.exists())
+            self.assertFalse(self.prompts())
 
     def test_exposure_begins_at_personal_launch_before_prompt(self):
         for version, model, disclosed in (('1.6.0', 'gemini-4-neon-high', False), ('1.6.1', 'other', True)):
@@ -231,7 +241,7 @@ class PersonalIntegrationTests(SyntheticRuntime):
                 if disclosed:
                     self.assertIn('acp_model_mismatch', outcome.limitations)
                     self.assertNotIn('no request', outcome.details['summary'].lower())
-                self.assertFalse(self.log.exists())
+                self.assertFalse(self.prompts())
 
     def test_restricted_requests_cannot_enroll_or_prompt(self):
         with self.assignment_peer() as provider:
@@ -247,4 +257,4 @@ class PersonalIntegrationTests(SyntheticRuntime):
                 self.assertIn(reason, service.execute(host, self.job, self.ask, Event()).limitations)
                 self.assertNotEqual(service.manage(host, 'status', self.fail)['grant'], 'enabled')
             self.assertFalse(self.ask.forms)
-            self.assertFalse(self.log.exists())
+            self.assertFalse(self.prompts())
