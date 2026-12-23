@@ -25,6 +25,7 @@ class Provider:
         replies = json.loads(Path(__file__).with_name('fixtures').joinpath('replies.json').read_text())
         self.text = json.dumps(replies['ordinary']['negative']['body']).replace('src.py', 'file.txt')
         self.prompt_count = 0
+        self.exit_status = 0
         self.stop = Event()
         self.started = Event()
         self.silent = False

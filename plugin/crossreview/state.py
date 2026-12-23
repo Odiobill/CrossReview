@@ -1,7 +1,7 @@
 """Private, transactional consent state shared across controller processes."""
 
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import os
 import fcntl
 from pathlib import Path
@@ -198,12 +198,27 @@ class Store:
         with self.transaction() as con:
             return self._edit_status(con, self._status(con, repo, dest))
 
+    def _offline_status(self, con, repo):
+        if con.execute("SELECT 1 FROM decisions WHERE repo=? AND provider NOT LIKE ?",
+                       (repo, _EDIT_PREFIX + "%")).fetchone():
+            return "account_unverified"
+        return "disabled" if self._repo(con, repo)[1] else "missing"
+
     def offline_status(self, repo: str) -> str:
         with self.transaction() as con:
-            if con.execute("SELECT 1 FROM decisions WHERE repo=? AND provider NOT LIKE ?",
-                           (repo, _EDIT_PREFIX + "%")).fetchone():
-                return "account_unverified"
-            return "disabled" if self._repo(con, repo)[1] else "missing"
+            return self._offline_status(con, repo)
+
+    def decisions(self, repo: str, dest: Destination | None) -> tuple[str, str]:
+        """Read both displayed grants from one repository generation."""
+        with self.transaction() as con:
+            personal = self._status(con, repo, personal_destination())
+            if dest is None:
+                read = self._offline_status(con, repo)
+            elif dest == personal.dest:
+                read = personal.decision
+            else:
+                read = self._status(con, repo, dest).decision
+            return read, self._edit_status(con, personal).decision
 
     @staticmethod
     def vault_key(con: sqlite3.Connection) -> str | None:
@@ -229,7 +244,8 @@ class Store:
         con.execute("DELETE FROM decisions WHERE repo=? AND token=?", (repo, token))
 
     def begin(self, repo: str, dest: Destination, assignment: str, manual: bool,
-              *, implementation: bool = False) -> Challenge | None:
+              *, implementation: bool = False) -> Challenge | Grant | None:
+        """For editing, return the effective decision when no form can open."""
         with self.transaction() as con:
             if self.vault_key(con) == repo:
                 raise Blocked("vault_reserved")
@@ -244,20 +260,22 @@ class Store:
             if implementation:
                 edit = self._edit_status(con, read)
                 if edit.decision == "enabled":
-                    return None
+                    return edit
                 requested.append((self._edit_key(repo, dest, read.generation), edit))
                 scopes += _EDIT
             if not requested:
                 return None
             legacy = self._legacy_restriction(con, repo, dest, assignment)
             if not manual and legacy:
-                return None
+                return replace(edit, decision=legacy) if implementation else None
             for key, grant in requested:
-                if not manual and (grant.decision != "missing" or con.execute(
+                if not manual and grant.decision != "missing":
+                    return replace(edit, decision=grant.decision) if implementation else None
+                if not manual and con.execute(
                     "SELECT 1 FROM cancelled WHERE repo=? AND provider=? AND account=? AND model=? AND assignment=?",
                     (*key, assignment),
-                ).fetchone()):
-                    return None
+                ).fetchone():
+                    return replace(edit, decision="cancelled") if implementation else None
                 if grant.decision == "awaiting":
                     pending = con.execute(
                         "SELECT token FROM decisions WHERE repo=? AND provider=? AND account=? AND model=?", key

@@ -55,7 +55,6 @@ class PersonalEditor(Provider):
         self.text = report()
         self.after_send = self.after_stop = lambda: None
         self.launches = 0
-        self.exit_status = 0
         self.startup_error = self.partial_write = False
 
     @contextmanager
@@ -267,6 +266,21 @@ class ImplementationTests(unittest.TestCase):
         self.assertIn('shutdown_failed', out.limitations)
         self.assertIsNone(out.decision)
         self.assertEqual(out.details['observation']['changed_paths'], ['file.txt'])
+
+    def test_read_refusal_explains_suppressed_enrollment(self):
+        self.service.manage(self.host, 'enable', Decisions('decline'))
+        out = self.execute()
+        self.assertEqual(out.limitations, ('declined',))
+        self.assertIsNone(out.receipt_id)
+        self.assertEqual(self.provider.launches, 0)
+        self.assertEqual(self.ask.forms, [])
+
+    def test_missing_exit_status_prevents_completion(self):
+        del self.provider.exit_status
+        self.provider.text = report(status='unchanged', changed_paths=[])
+        out = self.execute()
+        self.assertIsNone(out.decision)
+        self.assertIn('shutdown_failed', out.limitations)
 
     def test_guard_status(self):
         self.provider.text = report(status='unchanged', changed_paths=[])

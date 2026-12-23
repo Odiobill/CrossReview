@@ -14,7 +14,7 @@ from .contracts import Assignment, Blocked, Host, Json, Outcome, REVIEW_KINDS, v
 from .isolation import ConfinementCheck, LaunchAuthorization
 from .provider import (MODEL, PERSONAL_VERSION, PROVIDER, RUNTIME_GUIDANCE,
                        ProviderNotReady, ProviderStatus, blockers,
-                       consent_destination, personal_destination, readiness, require_ready)
+                       consent_destination, readiness, require_ready)
 from .quota import read_quota
 from .receipts import Ledger
 from .repository import registered, resolve
@@ -105,8 +105,8 @@ class Service:
         if host.local_only or host.role not in (None, 'main'):
             raise Blocked('restricted_controller')
         challenge = self.store.begin(repo.key, dest, assignment, manual, implementation=True)
-        if challenge is None:
-            return self.store.edit_status(repo.key, dest)
+        if isinstance(challenge, Grant):
+            return challenge
         return self._enroll(host, repo, challenge, ask, cancel)
 
     def _enroll(self, host, repo, challenge, ask, cancel):
@@ -192,16 +192,13 @@ class Service:
         if enabling:
             authorize = self._authorize_edit if action == 'enable_implementation' else self._authorize
             authorize(host, repo, require_ready(status), 'manual', ask, cancel or Event(), True)
-        if status.personal or status.account_key:
-            decision = self.store.status(repo.key, consent_destination(status)).decision
-        else:
-            decision = self.store.offline_status(repo.key)
-        edit = self.store.edit_status(repo.key, personal_destination())
+        dest = consent_destination(status) if status.personal or status.account_key else None
+        decision, edit = self.store.decisions(repo.key, dest)
         recent = self.ledger.recent(repo.key)
         result = dict(repository=str(repo.common), worktree=str(repo.root), worktree_id=repo.worktree_id,
                       registered={key: str(path) for key, path in registered(host.primary).items()},
                       account=None if status.personal else status.account_key,
-                      destination=PROVIDER, model=MODEL, grant=decision, implementation_grant=edit.decision,
+                      destination=PROVIDER, model=MODEL, grant=decision, implementation_grant=edit,
                       reasons=blockers(status), recent=[])
         for index, receipt in enumerate(recent):
             if index >= 10 and receipt.route is not None:

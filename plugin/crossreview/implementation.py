@@ -179,7 +179,7 @@ def _dispatch(service, host, before, package, grant, claim, cancel, ask_permissi
                 reasons.append('provider_failed')
         # The native guard exits with the child's status. During normal
         # cleanup a signal becomes a negative child code modulo 256.
-        if getattr(process, 'exit_status', 0) not in (0, 256 - signal.SIGTERM, 256 - signal.SIGKILL):
+        if getattr(process, 'exit_status', None) not in (0, 256 - signal.SIGTERM, 256 - signal.SIGKILL):
             reasons.append('shutdown_failed')
     except Exception as error:
         if process is not None:

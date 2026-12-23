@@ -85,17 +85,22 @@ int main(int argc, char **argv) {{
         job = dict(kind='implement', origin='user', target_mode='working', task_id='ship-1',
                    purpose='Implement free shipping above EUR 50', deliverable='Calculation and tests',
                    criteria=['Check totals 49, 50 and 51'], write_paths=['shipping.py', 'test_shipping.py'])
-        answers = iter([('enable', True), ('enable', False), ('enable', True),
-                        ('allow_once', True), ('refresh_quota', True)])
+        answers = iter([('enable', True, 'read'), ('enable', False, 'upgrade'),
+                        ('enable', True, 'upgrade'), ('allow_once', True, None),
+                        ('refresh_quota', True, None)])
 
         def form(params):
-            key, answer = next(answers)
+            key, answer, scope = next(answers)
             schema = params['requestedSchema']
             self.assertEqual(schema['required'], [key])
             self.assertIs(schema['properties'][key]['default'], False)
             if key == 'enable':
                 self.assertFalse(log.exists())
-                if not answer or 'implementation' in params['message']:
+                if scope == 'read':
+                    self.assertIn('read-only delegation', params['message'])
+                    self.assertNotIn('implementation', params['message'])
+                else:
+                    self.assertEqual(scope, 'upgrade')
                     self.assertIn('Add implementation permission', params['message'])
                     self.assertIn('already enabled', params['message'])
             if key == 'allow_once':

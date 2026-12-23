@@ -1,5 +1,6 @@
 """Offline repository consent for writable delegation."""
 
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -63,6 +64,23 @@ class EditConsentTests(unittest.TestCase):
                 self.assertEqual((data['grant'], data['implementation_grant']), (expected, expected))
                 self.assertEqual(data['readiness']['state'], 'blocked')
                 self.assertEqual(data['quota']['state'], 'not_checked')
+
+    def test_status_reads_both_grants_before_concurrent_disable(self):
+        self.edit(Decisions('accept'))
+        other = Store(self.store.path)
+        transaction = self.store.transaction
+
+        @contextmanager
+        def disable_after_read():
+            self.store.transaction = transaction
+            with transaction() as con:
+                yield con
+            other.disable(self.repo.key)
+
+        self.store.transaction = disable_after_read
+        data = self.service.manage(self.host, 'status', self.fail)
+        self.assertEqual((data['grant'], data['implementation_grant']), ('enabled', 'enabled'))
+        self.assertEqual(other.status(self.repo.key, self.dest).decision, 'disabled')
 
     def test_revoke_and_reenable(self):
         store = self.store
@@ -141,7 +159,9 @@ class EditConsentTests(unittest.TestCase):
         for answer in ('cancel', 'form_unavailable'):
             ask = Decisions(answer)
             self.assertFalse(self.store.current(self.edit(ask, answer)))
-            self.assertFalse(self.store.current(self.edit(self.fail, answer)))
+            repeat = self.edit(self.fail, answer)
+            self.assertFalse(self.store.current(repeat))
+            self.assertEqual(repeat.decision, 'cancelled')
             self.assertEqual(len(ask.forms), 1)
             self.assertEqual(self.store.status(self.repo.key, self.dest).decision, 'missing')
         self.service.manage(self.host, 'enable', Decisions('accept'))
@@ -176,9 +196,13 @@ class EditConsentTests(unittest.TestCase):
     def test_pending_read_and_legacy_restrictions(self):
         for dest in (self.dest, replace(self.dest, account_key='legacy')):
             pending = self.store.begin(self.repo.key, dest, 'first', False)
-            self.assertFalse(self.store.current(self.edit(self.fail)))
+            waiting = self.edit(self.fail)
+            self.assertFalse(self.store.current(waiting))
+            self.assertEqual(waiting.decision, 'awaiting')
             self.store.decide(pending, 'cancel')
-            self.assertFalse(self.store.current(self.edit(self.fail)))
+            cancelled = self.edit(self.fail)
+            self.assertFalse(self.store.current(cancelled))
+            self.assertEqual(cancelled.decision, 'cancelled')
         legacy = replace(self.dest, account_key='legacy')
         self.store.decide(self.store.begin(self.repo.key, legacy, 'second', False), 'decline')
         self.assertFalse(self.store.current(self.edit(self.fail, 'second')))
