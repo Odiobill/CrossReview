@@ -15,7 +15,9 @@ CrossReview is a Linux plugin for Codex. Ask Antigravity for an independent revi
 
 ## Install in Codex
 
-To try this unpublished release candidate from a local checkout, you need Linux, Python 3.11 or newer, Git and a Codex client with plugin marketplace support. Bubblewrap (`bwrap`) is optional for doctor’s anonymous version check. No Python packages or changes to Superpowers are required.
+For an existing installation, [upgrade through the same marketplace](docs/releases/0.1.8.md#upgrade). The following commands are for a fresh installation.
+
+To try this unpublished release candidate from a local checkout, you need Linux, Python 3.11 or newer, Git and a Codex client with plugin marketplace support. Doctor’s optional anonymous version check requires Bubblewrap (`bwrap`). No Python packages or changes to Superpowers are required.
 
 ```sh
 codex plugin marketplace add /absolute/path/to/CrossReview
@@ -134,7 +136,7 @@ codex plugin remove crossreview@crossreview
 codex plugin marketplace remove crossreview
 ```
 
-Removing the plugin leaves local state in `~/.local/state/crossreview/` and preserves the vault. Removal alone does not revoke grants.
+For a staged developer installation, use `crossreview@crossreview-local` and `crossreview-local` in the two removal commands. Removing the plugin leaves local state in `~/.local/state/crossreview/` and preserves the vault. Removal alone does not revoke grants.
 
 ## Develop and test
 
