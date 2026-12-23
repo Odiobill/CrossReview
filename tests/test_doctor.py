@@ -66,15 +66,14 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(result['readiness']['state'], 'blocked')
         summary = result['readiness']['summary'].lower()
         for word in ('preview', 'live', 'delegation', 'local', 'quota', 'signing in',
-                     'signed-in', 'current cli sign-in', 'paid fallback off', 'charges', 'requested model'):
+                     'signed-in', 'native', 'current cli sign-in', 'paid fallback off', 'charges', 'requested model'):
             self.assertIn(word, summary)
         self.assertLess(len(summary), 500)
 
     def test_only_doctor_initializes_and_never_grants(self):
         status = self.service.manage(self.host, 'status', self.fail)
         self.assertEqual(status['grant'], 'missing')
-        self.assertEqual(status['reasons'], ('personal_runtime_unvalidated', 'version_unverified',
-                                             'provider_sign_in_isolation_unverified'))
+        self.assertEqual(status['reasons'], ('personal_runtime_unvalidated', 'version_unverified'))
         self.assert_preview(status)
         self.service.manage(self.host, 'disable', self.fail)
         status = self.service.manage(self.host, 'status', self.fail)
@@ -87,6 +86,8 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(result['version'], '1.5.30')
         self.assertEqual(result['version_check']['state'], 'verified')
         self.assert_preview(result)
+        self.assertNotIn('provider_isolation', result)
+        self.assertEqual(result['diagnostic_isolation'], 'ready')
         self.assertEqual(result['reasons'], tuple(r for r in status['reasons'] if r != 'version_unverified'))
         self.assertEqual(result['quota'], dict(state='not_checked'))
         binary, args = self.launch.call_args.args

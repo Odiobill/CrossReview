@@ -36,8 +36,9 @@ Pending or failed work never clears a gate. Codex owns decisions, edits and veri
 Use manage for explicit management. Status is passive. Doctor may check the CLI
 version anonymously offline. Report stored grants separately from readiness and
 blockers. Even a verified version_check leaves live assignments blocked.
-Each assignment would use a fresh temporary CLI profile and the existing desktop sign-in,
-even after account changes. Desktop bus and network access can reach other services.
+Native assignments would use the full worktree, existing CLI profile, hooks and permissions.
+The current desktop sign-in can change. Already allowed actions may run without a form.
+For a permission request, only the user's explicit Allow once can authorize the action.
 Google may retain shared files. CrossReview requests paid fallback off. The session
 model and billing remain unverified. Charges are possible.
 Signing in again or refreshing quota cannot enable assignments. Set refresh_quota=true

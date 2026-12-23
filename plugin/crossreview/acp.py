@@ -507,8 +507,7 @@ class PersonalProvider:
         if self._candidate is None:
             if not shutil.which('agy'):
                 return personal_status(('provider_unavailable',))
-            return personal_status(('personal_runtime_unvalidated', 'version_unverified',
-                                    'provider_sign_in_isolation_unverified'))
+            return personal_status(('personal_runtime_unvalidated', 'version_unverified'))
         if self._blocked:
             return personal_status((self._blocked,))
         try:

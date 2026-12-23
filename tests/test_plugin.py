@@ -24,7 +24,7 @@ class PluginTests(unittest.TestCase):
             source_version = json.loads(source.read_text())['version']
             self.assertEqual(manifest['name'], 'crossreview')
             self.assertEqual(manifest['version'], source_version)
-            self.assertEqual(manifest['version'], '0.1.4')
+            self.assertEqual(manifest['version'], '0.1.5')
             self.assertIn('personal', manifest['description'].lower())
             self.assertIn('blocked', manifest['interface']['longDescription'].lower())
             self.assertRegex(source_version, r'\A(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}\Z')
@@ -55,18 +55,15 @@ class PluginTests(unittest.TestCase):
                                                             'stroke-linecap', 'stroke-linejoin'})
                     self.assertNotIn('url(', ''.join(path.attrib.values()).lower())
 
-    def test_preview_documents_pending_review_and_project_limits(self):
+    def test_packaged_preview_matches_readme(self):
         stage = build(Path(self.enterContext(tempfile.TemporaryDirectory())) / 'plugin')
         manifest = json.loads((stage / '.codex-plugin/plugin.json').read_text())
         readme = (Path(__file__).resolve().parents[1] / 'README.md').read_text()
-        self.assertIn('Developer preview · ' + manifest['version'], readme)
+        self.assertIn('Local developer preview · ' + manifest['version'], readme)
         for document in (manifest['description'], manifest['interface']['longDescription'],
                          (stage / 'skills/crossreview/SKILL.md').read_text(), readme):
             for term in ('enrollment', 'blocked', 'synthetic review'):
                 self.assertIn(term, document.lower())
-        for term in ('2,950', 'personal_project_too_large', 'sealed memfds', 'file descriptors',
-                     '/tmp', '/etc/resolv.conf', '/etc/ssl/cert.pem', '/etc/ca-certificates'):
-            self.assertIn(term, readme)
 
     def test_vault_guidance(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -102,7 +99,7 @@ class PluginTests(unittest.TestCase):
             self.assertEqual(blocked['reason'], 'provider_not_ready')
             self.assertIn('personal_runtime_unvalidated', blocked['reasons'])
             summary = blocked['readiness']['summary'].lower()
-            for term in ('empty signed-in session', 'synthetic review', 'separate'):
+            for term in ('native', 'synthetic review', 'separate'):
                 self.assertIn(term, summary)
             self.assertEqual(call('manage', action='status')['grant'], 'missing')
         store = Store(home / '.local/state/crossreview/state.sqlite3')
@@ -171,8 +168,8 @@ class PluginTests(unittest.TestCase):
             skill = (first / 'skills/crossreview/SKILL.md').read_text()
             for instructions in (skill, guidance):
                 for term in ('personal mode', 'blocked', 'external_only', 'one independent local review',
-                             'version_check', 'refresh_quota', 'empty signed-in session',
-                             'synthetic review', 'temporary cli profile'):
+                             'version_check', 'refresh_quota', 'existing cli profile',
+                             'synthetic review', 'full worktree'):
                     self.assertIn(term, instructions.lower())
             for action in ('enable', 'disable', 'status', 'doctor'):
                 self.assertIn('$crossreview ' + action, skill)

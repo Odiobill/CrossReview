@@ -193,11 +193,10 @@ class Service:
             root = Path(__file__).resolve().parent.parent
             confinement = ConfinementCheck()
             result.update(git=shutil.which('git'), cli=shutil.which('agy'), version=status.version,
-                          isolation=confinement.status, state='accessible',
+                          diagnostic_isolation=confinement.status, state='accessible',
                           credits_protected=status.credits_protected, module=str(Path(__file__)),
                           plugin_manifest=(root / '.codex-plugin/plugin.json').is_file(),
-                          mcp_config=(root / '.mcp.json').is_file(), host_registration='unverified',
-                          provider_isolation='unverified')
+                          mcp_config=(root / '.mcp.json').is_file(), host_registration='unverified')
             if self._production:
                 version, check = doctor_version(result['cli'], confinement)
                 result.update(version=version, version_check=check)

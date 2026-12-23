@@ -16,9 +16,8 @@ PERSONAL_VERSION = '1.6.1'
 
 
 PREVIEW_LIMIT = ('Live Antigravity reviews, delegation and enrollment are blocked in this preview. '
-                 'One empty signed-in session succeeded. '
-                 'A synthetic review needs separate approval.')
-PERSONAL_POLICY = ('Personal mode trusts the current CLI sign-in via the desktop and requests paid fallback off. '
+                 'A signed-in synthetic review of native access needs separate approval.')
+PERSONAL_POLICY = ('Native access uses the full worktree, existing CLI profile and current CLI sign-in. CrossReview requests paid fallback off. '
                    'Account, requested model and billing are unverified. Charges are possible.')
 CLI_UNAVAILABLE = 'The agy CLI is unavailable.'
 _SYSTEM_CLI = Path('/usr/bin/agy')
@@ -91,8 +90,7 @@ def inspect_provider(probe: Callable[[str], Json] | None = None) -> ProviderStat
     if probe is None:
         return ProviderStatus(PROVIDER, None, None, None, None,
                               ('account_identity_unsupported', 'effective_credits_unsupported',
-                               'model_unverified', 'version_unverified',
-                               'provider_sign_in_isolation_unverified'))
+                               'model_unverified', 'version_unverified'))
     response = probe(executable)
     reasons = []
     account = response.get('account_key')
@@ -166,7 +164,7 @@ def readiness(reasons: tuple[str, ...], version_check: Json | None = None) -> Js
             'verified': 'Doctor verified only the anonymous CLI version.',
             'failed': 'The CLI version check failed.',
             'unsupported': 'Doctor skipped the version check for an unsupported installation.',
-            'unavailable': 'The local sandbox is unavailable for the version check.',
+            'unavailable': 'The optional version-check sandbox is unavailable.',
         }.get(state, 'The CLI version was not checked.'))
     parts.append('Local diagnostics and the vault work. '
                  'Signing in or refreshing quota cannot enable assignments.')

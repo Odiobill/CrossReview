@@ -486,7 +486,7 @@ class ProtocolTests(unittest.TestCase):
                 else:
                     self.assertEqual(data['receipt_id'], receipt if number == 2 else None)
                 self.assertEqual(data['limitations'], ['personal_runtime_unvalidated',
-                                 'version_unverified', 'provider_sign_in_isolation_unverified'])
+                                 'version_unverified'])
                 self.assertEqual(data['details']['mode'], 'personal')
                 summary = data['details']['summary'].lower()
                 self.assertIn('blocked', summary)
@@ -748,7 +748,7 @@ class ProtocolTests(unittest.TestCase):
         self.answer()
         self.assertTrue(self.provider.started.wait(3))
         self.call(2, 'manage', action='doctor')
-        self.assertIn('isolation', self.result(2))
+        self.assertIn('diagnostic_isolation', self.result(2))
         self.send(method='notifications/cancelled', params=dict(requestId=1))
         self.assertEqual(self.result(1)['state'], 'pending')
         self.assertTrue(self.provider.terminated)

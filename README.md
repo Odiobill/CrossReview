@@ -10,19 +10,19 @@
 
 CrossReview is a Linux plugin for Codex. Keep procedures, project decisions and preferences in a Git-backed Markdown vault, then recall them from a fresh session. The files are ordinary Markdown that you can edit in Obsidian or your favorite editor.
 
-> **Developer preview · 0.1.4**
+> **Local developer preview · 0.1.5**
 > CrossReview runs in personal mode for one developer on a trusted machine. It has no mode switch. Try a disposable project and synthetic notes. Local diagnostics and the optional vault work without Antigravity. Enrollment, live Antigravity reviews and read-only delegation are **blocked**. A synthetic review still needs separate authorization. See [Provider status](#provider-status).
 
 ## Install in Codex
 
-You need Linux, Python 3.11 or newer, Git, Bubblewrap (`bwrap`) and a Codex client with plugin marketplace support. No Python packages or changes to Superpowers are required.
+To try this unpublished preview from a local checkout, you need Linux, Python 3.11 or newer, Git and a Codex client with plugin marketplace support. Bubblewrap (`bwrap`) is optional for doctor’s anonymous version check. No Python packages or changes to Superpowers are required.
 
 ```sh
-codex plugin marketplace add Odiobill/CrossReview
+codex plugin marketplace add /absolute/path/to/CrossReview
 codex plugin add crossreview@crossreview
 ```
 
-Open a new Codex session in a disposable Git project with at least one commit and ask for `$crossreview doctor`. A missing provider or blocked provider checks are expected in this preview. To install from a checkout instead, replace `Odiobill/CrossReview` with the checkout’s absolute path. Install only one copy of CrossReview per profile.
+Open a new Codex session in a disposable Git project with at least one commit and ask for `$crossreview doctor`. A missing provider or blocked provider checks are expected in this preview. Install only one copy of CrossReview per profile.
 
 ## Try project memory
 
@@ -70,7 +70,7 @@ This preview has no switch for live assignments. Even an enabled grant leaves as
 | `$crossreview enable` | Reports the blockers without opening an enrollment form. |
 | `$crossreview disable` | Revokes grants across the repository and all linked worktrees, even while signed out. |
 | `$crossreview status` | Shows the repository, worktrees, grant, requested model and readiness. It checks for `agy` without starting it. |
-| `$crossreview doctor` | Also checks local isolation. When possible, it starts an anonymous, sandboxed CLI offline for a bounded version check with no project prompt. |
+| `$crossreview doctor` | Reports `diagnostic_isolation` for the optional version check. When possible, it starts an anonymous, sandboxed CLI offline for a bounded version check with no project prompt. |
 | `$crossreview status with quota` or `$crossreview doctor with quota` | Asks for separate consent each time. Approval runs `agy usage --json` with the existing sign-in. This can contact Google and update local logs or cache. It sends no project prompt. |
 
 Ordinary status and doctor make no Google request. They may show a cached quota reading from the same workspace for up to five minutes. Read `readiness.summary` alongside `reasons`. A working sandbox or a verified version establishes only that local check.
@@ -80,19 +80,20 @@ Doctor assumes the installed executables stay in place between validation and la
 | Code | Meaning |
 | --- | --- |
 | `provider_unavailable` | CrossReview could not find the CLI. Local features still work. |
-| `personal_runtime_unvalidated` | The empty signed-in session succeeded. A model turn still needs testing. |
-| `provider_sign_in_isolation_unverified` | Desktop sign-in isolation during an assignment remains unverified. |
+| `personal_runtime_unvalidated` | The native runtime has only synthetic offline coverage. A signed-in synthetic review needs separate authorization. |
 | `version_unverified` | This call did not establish the CLI version. Status always skips the check. Doctor removes this reason only on success. |
 
 Doctor reports `version_check.state` as `verified`, `unavailable` for a missing CLI or sandbox, `unsupported` for an unrecognized installation, or `failed` when the check fails. For example, a timeout leaves the version unknown. Even a verified version leaves live assignments blocked.
 
 ### Personal approval and its limits
 
-The assignment path has been tested offline with synthetic data. A release enabling it must ask for **fresh approval** through a Codex form, off by default. Approval would cover eligible independent reviews and explicitly requested read-only delegation to Google through Antigravity for this repository and its linked worktrees until disabled. Separate clones and model changes need separate consent. Old account-specific grants cannot authorize personal use.
+Native access requires a fresh, default-off Codex form for this repository and its linked worktrees. The new `personal-v2` grant covers independent reviews and explicitly requested read-only delegation to Google through Antigravity until disabled. Previous grants cannot authorize this scope. Separate clones and model changes require fresh consent.
 
-Each assignment would use a fresh temporary CLI profile with read-only settings. The installed CLI profile stays outside the sandbox. If cleanup encounters a changed directory or unexpected mount, it stops and may leave private files under `/tmp/crossreview-*`. Check the directory and its mounts before removing any remnants. Antigravity would use the existing desktop sign-in, including after an account switch. CrossReview requests paid fallback off. Assignments consume quota and charges are possible. The requested model is `gemini-4-neon-high`. Status, doctor and quota readings leave the account, effective billing policy and session model unverified.
+The internal candidate opens the selected worktree using the existing CLI profile, desktop sign-in, project instructions, hooks and permissions. It can read unchanged, untracked and ignored files, run commands, modify files and contact other services. Read-only describes the requested work. Treat data accessible to the CLI as potentially shared with Google from launch. Filters can miss secrets, Google may retain data and disabling cannot recall it. CrossReview excludes the vault repository from assignments. Native access still follows the CLI’s filesystem permissions.
 
-Treat every file visible to the CLI at launch as potentially shared with Google, even if the session fails before a prompt. The screened read-only view can include unchanged files. Filters can miss secrets and Google may retain data. Disabling cannot recall prior disclosures. Desktop bus and network access can expose more than one credential or Google endpoint. The CLI may refresh credentials and write history or cache. Removing the temporary profile cannot erase provider logs. The live checkout, vault and full home directory stay outside the view.
+Already permitted actions can run without a prompt. When Antigravity requests permission, Codex shows its complete action details and offers **Allow once** if exactly one such option exists. Missing or ambiguous options, insufficient details, or details exceeding 4,096 formatted characters preclude approval. Declining, cancelling, or an unavailable form grants nothing. The form times out after 90 seconds or at the earlier assignment deadline.
+
+The CLI uses the current sign-in, including after an account switch. CrossReview requests model `gemini-4-neon-high` and paid fallback off (`useG1Credits: false`). Assignments consume quota and charges are possible. Status, doctor and quota readings do not verify the account, session model or billing policy.
 
 ### Request a second opinion
 
@@ -125,16 +126,9 @@ The acceptance suite uses synthetic repositories and a simulated provider. A pas
 
 ### Before enabling live assignments
 
-The synthetic tests exercise ACP server version `1.6.1`, the default mode and the requested model. Run the suite inside a network-disabled namespace with only loopback to include the personal runtime tests. The tests skip those launches when the outer namespace or Bubblewrap is unavailable.
+Run the native launch tests inside a network-disabled namespace. The offline suite uses synthetic ACP peers to check server version `1.6.1`, default mode, the requested model, usage updates and one-time permissions. The native candidate uses the selected checkout as both process and session working directory. Working-change selection compares Git index metadata and hashes raw candidate files when needed. Unrecognized index layouts or unmerged entries stop with `unsupported_index`. Submodule checks compare the recorded commit and checked-out HEAD. A changed gitlink or HEAD is unsupported, and edits inside a submodule at the same HEAD are outside the parent review. Untracked prompt inputs require explicit selection. Screening applies to selected material and cannot restrict what the CLI accesses.
 
-The [empty signed-in session trial](docs/validation/2026-12-23-empty-acp-session.md) succeeded on one Linux machine using a disposable CLI profile. It sent no model prompt. The gated runtime now uses that layout. The trial established session setup only.
-
-The gated runtime supports up to **2,950 screened project files in total**, including unchanged context. Larger sets fail before the signed-in launch with `personal_project_too_large`. CrossReview never truncates the set. Linux must support sealed memfds and provide enough file descriptors for one per file plus launch overhead.
-
-The tested layout requires a safe `/tmp` outside repositories, with the sticky bit if shared. Trusted, root-owned system files include a regular `/etc/resolv.conf` and an `/etc/ssl/cert.pem` symlink to a regular CA bundle under `/etc/ca-certificates`. Unsupported mounts, including a bind mount over the resolver, block launch.
-
-1. With separate authorization, try one screened synthetic review. Check the actual server version, sign-in, session model, mode, thinking level when exposed, tool permissions and any evidence of paid fallback.
-2. Review the evidence and make a separate release decision before considering real code. Require a fresh consent scope for the first live release.
+The [empty signed-in session](docs/validation/2026-12-23-empty-acp-session.md) used a disposable profile. The [subsequent synthetic review attempt](docs/validation/2026-12-23-synthetic-review.md) stopped after a usage notification, before sending a prompt. It produced no verdict and exhausted its authorization. A signed-in synthetic review of the native candidate needs separate approval to test an actual model turn, session configuration, tool permissions and billing evidence. Public activation requires a separate release decision.
 
 ## License
 

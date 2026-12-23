@@ -312,7 +312,7 @@ class ServiceTests(unittest.TestCase):
     def test_doctor(self):
         result = self.service.manage(self.host, 'doctor', self.ask)
         self.assertIn(self.repo.worktree_id, result['registered'])
-        self.assertIn('isolation', result)
+        self.assertIn('diagnostic_isolation', result)
         self.assertFalse(self.ask.forms)
         self.assertEqual(self.provider.prompt_count, 0)
 
