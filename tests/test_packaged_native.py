@@ -1,11 +1,13 @@
 from collections import Counter
 import json
+import os
 from pathlib import Path
 import secrets
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from tests.repos import make_repo, run
 from tools.acceptance import vault_client
@@ -13,6 +15,14 @@ from tools.build_plugin import build
 
 
 class PackagedNativeTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        # Fixture commits and compiler invocations must ignore host hooks and signing settings.
+        self.enterContext(patch.dict(os.environ, {
+            'HOME': str(self.home), 'TMPDIR': str(self.home), 'PATH': '/usr/bin:/bin',
+            'GIT_CONFIG_NOSYSTEM': '1', 'LC_ALL': 'C.UTF-8',
+        }, clear=True))
+
     def install_peer(self, home):
         cli = home / '.local/bin/agy'
         cli.parent.mkdir(parents=True)
@@ -27,7 +37,7 @@ int main(int argc, char **argv) {{
         subprocess.run(['cc', '-x', 'c', '-', '-o', cli], input=source, text=True, check=True)
 
     def test_native_assignments_through_stdio(self):
-        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        home = self.home
         stage = build(home / 'plugin')
         repo = make_repo(home / 'repo')
         label = secrets.token_hex(16)
@@ -72,7 +82,7 @@ int main(int argc, char **argv) {{
             self.assertEqual(log.read_text().splitlines(), ['launch', 'submission'] * 2)
 
     def test_packaged_writable_shipping(self):
-        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        home = self.home
         stage = build(home / 'plugin')
         repo = make_repo(home / 'repo')
         shipping = repo / 'shipping.py'
