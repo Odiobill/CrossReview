@@ -135,8 +135,29 @@ class PersonalRuntimeTests(SyntheticRuntime):
                 with self.server.accept()[0] as client:
                     self.assertEqual(client.recv(32), b'synthetic')
             self.assertEqual(len(roots), 2)
-            self.assertEqual(calls, ['launch', 'launch'])
+            self.assertEqual(calls, ['launch', 'launch'] * 2)
             self.assertEqual(list(self.profile.iterdir()), [self.profile / 'history'])
+
+    def test_plain_callback_revoked_during_final_mount_check(self):
+        check_mounts = isolation._check_profile_mounts
+        decisions = []
+        allowed = True
+
+        def authorize():
+            decisions.append(allowed)
+            return allowed
+
+        def revoke(root=None):
+            nonlocal allowed
+            check_mounts(root)
+            if decisions:
+                allowed = False
+
+        with (self.peer() as provider, patch.object(isolation, '_check_profile_mounts', revoke),
+              self.assertRaisesRegex(Blocked, 'authorization_withdrawn')):
+            with provider.sandbox(package(), self.dest, authorize):
+                self.fail('launched despite revocation during final mount check')
+        self.assertEqual(decisions, [True, False])
 
     def test_cancel_removes_private_profile(self):
         with self.peer() as provider, self.assertRaisesRegex(RuntimeError, 'cancel'):

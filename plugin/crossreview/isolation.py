@@ -379,7 +379,8 @@ def _confined(package: Package, binary: Path, args: list[str], authorized: Calla
                 if personal.inspect() != expected:
                     raise Blocked('personal_runtime_changed')
                 check_staged()
-                if isinstance(authorized, LaunchAuthorization) and not authorized.current():
+                current = authorized.current if isinstance(authorized, LaunchAuthorization) else authorized
+                if not current():
                     raise Blocked('authorization_withdrawn')
                 session = _start(command, root, pass_fds=pass_fds)
             else:
