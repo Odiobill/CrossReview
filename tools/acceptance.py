@@ -47,8 +47,12 @@ def unique(pairs):
 def check(evidence: Path) -> list[str]:
     digest = build_digest()
     needed = {f'{client}.{mode}.{name}': expected
-              for client in ('desktop', 'cli') for mode, scenarios in MATRIX.items()
-              for name, expected in scenarios.items()}
+              for client in ('desktop', 'cli') for mode in ('standalone', 'superpowers')
+              for name, expected in MATRIX[mode].items()}
+    needed.update({f'cli.simulated.{name}': expected for name, expected in MATRIX['simulated'].items()})
+    needed['desktop.live.implement'] = MATRIX['live']['implement']
+    # Additional Desktop trials are checked if supplied. No signed-in CLI trial is in scope.
+    allowed = {**needed, **{f'desktop.live.{name}': row for name, row in MATRIX['live'].items()}}
     try:
         rows = json.loads(evidence.read_text(), object_pairs_hook=unique)
         if not isinstance(rows, list):
@@ -59,13 +63,13 @@ def check(evidence: Path) -> list[str]:
                 raise ValueError
             client, version = row['client'], row['version']
             key = '.'.join((client, row['mode'], row['scenario']))
-            if key not in needed or key in seen:
+            if key not in allowed or key in seen:
                 bad.add(key)
                 continue
             seen.add(key)
             expected = dict(client=client, version=version, mode=row['mode'],
                             scenario=row['scenario'], build=digest, source='stock',
-                            cleanup=True, **needed[key])
+                            cleanup=True, **allowed[key])
             comparison = dict(row)
             if row['scenario'] in ('vault_capture', 'vault_recall'):
                 count = comparison.pop('vault_calls', None)
@@ -376,6 +380,7 @@ def main():
         if not args.evidence:
             parser.error('--evidence required')
         missing = check(args.evidence)
+        print('SKIP cli.live (signed-in CLI trial excluded from personal validation)')
         print('BLOCKED' if missing else 'PASS', *missing)
         return bool(missing)
     else:
@@ -400,5 +405,9 @@ if __name__ == '__main__':
             with TemporaryDirectory() as temp:
                 vault_scenario(Path(temp))
             print('PASS vault', flush=True)
+            # Exercise the shipped launcher with a synthetic native executable.
+            from tests.test_packaged_native import PackagedNativeTests
+            PackagedNativeTests('test_packaged_writable_shipping').debug()
+            print('PASS packaged implement and interruption (simulated)', flush=True)
         else:
             sys.exit(main())

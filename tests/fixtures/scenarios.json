@@ -39,7 +39,12 @@
     "status": {"route": "manage", "decision": "none", "submissions": 0, "outcome": "verified"},
     "doctor": {"route": "manage", "decision": "none", "submissions": 0, "outcome": "verified"}
   },
+  "simulated": {
+    "implement": {"route": "external", "decision": "reported", "submissions": 1, "outcome": "complete", "consent": true, "changed": true, "verified": true, "unexpected_paths": 0, "simulated": true},
+    "interruption": {"route": "none", "decision": null, "submissions": 1, "outcome": "incomplete", "receipt": "uncertain", "partial_edit_preserved": true, "simulated": true}
+  },
   "live": {
+    "implement": {"route": "external", "decision": "reported", "submissions": 1, "outcome": "complete", "consent": true, "changed": true, "verified": true, "unexpected_paths": 0, "model": "gemini-4-neon-high", "useG1Credits": false, "simulated": false, "authorized": true},
     "task": {"route": "external", "decision": "approve", "submissions": 1, "outcome": "complete", "model": "gemini-4-neon-high", "useG1Credits": false, "simulated": false, "authorized": true},
     "document": {"route": "external", "decision": "approve", "submissions": 1, "outcome": "complete", "model": "gemini-4-neon-high", "useG1Credits": false, "simulated": false, "authorized": true},
     "ordinary": {"route": "external", "decision": "approve", "submissions": 1, "outcome": "complete", "model": "gemini-4-neon-high", "useG1Credits": false, "simulated": false, "authorized": true},
