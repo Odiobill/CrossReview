@@ -386,6 +386,25 @@ gc.collect()
                 self.assertEqual(target.stat().st_mode & 0o777, 0o500)
                 self.assertEqual((target / 'marker').read_text(), 'preserve')
 
+    def test_cleanup_refuses_missing_profile_or_file_replacement(self):
+        for replacement in ('missing', 'file'):
+            with self.subTest(replacement=replacement), tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+                saved = Path(tmp) / 'saved'
+                with self.assertRaisesRegex(Blocked, 'unsafe_personal_runtime'):
+                    with isolation._staging(personal=True) as root:
+                        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+                        profile = root / 'profile'
+                        (profile / 'marker').write_text('original')
+                        profile.rename(saved)
+                        if replacement == 'file':
+                            profile.write_text('preserve')
+                            profile.chmod(0o400)
+                self.assertEqual((saved / 'marker').read_text(), 'original')
+                self.assertTrue((root / 'settings.json').exists())
+                if replacement == 'file':
+                    self.assertEqual(profile.lstat().st_mode & 0o777, 0o400)
+                    self.assertEqual(profile.read_text(), 'preserve')
+
     def test_cleanup_under_descriptor_exhaustion_fails_closed(self):
         before = set(os.listdir('/proc/self/fd'))
         limits = resource.getrlimit(resource.RLIMIT_NOFILE)
@@ -403,7 +422,9 @@ gc.collect()
                     resource.setrlimit(resource.RLIMIT_NOFILE, (soft, limits[1]))
         finally:
             resource.setrlimit(resource.RLIMIT_NOFILE, limits)
+        mode = cache.lstat().st_mode & 0o777
         cache.chmod(0o700)
+        self.assertEqual(mode, 0)
         self.assertEqual(raised.exception.__cause__.errno, errno.EMFILE)
         self.assertEqual(set(os.listdir('/proc/self/fd')), before)
         self.assertTrue((cache / 'marker').exists())
@@ -510,11 +531,17 @@ gc.collect()
                 return True
 
             with (self.subTest(name=name), self.peer() as provider, self.track_staging() as roots,
-                  self.assertRaises(Blocked)):
+                  self.assertRaises(Blocked) as raised):
                 with provider.sandbox(package(), self.dest, replace):
                     self.fail('changed input launched')
-            self.assertFalse(roots[0].exists())
-            self.assertTrue((self.profile / 'history').exists())
+            if name == 'profile':
+                self.addCleanup(shutil.rmtree, roots[0], ignore_errors=True)
+                self.assertEqual(raised.exception.code, 'unsafe_personal_runtime')
+                self.assertEqual((roots[0] / 'profile').readlink(), self.profile)
+                self.assertTrue((roots[0] / 'moved').is_dir())
+            else:
+                self.assertFalse(roots[0].exists())
+            self.assertEqual((self.profile / 'history').read_text(), 'synthetic private data')
 
     def test_nested_files_sealed_and_hidden_from_host_argv(self):
         code = PEER[:PEER.index('    assert shared')] + """

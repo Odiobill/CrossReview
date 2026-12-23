@@ -242,13 +242,17 @@ def _empty_directory(fd: int, mount: int, profile: int | None = None) -> None:
     # Read-only projects and private CLI caches may lack write or search access.
     if os.fstat(fd).st_mode & stat.S_IRWXU != stat.S_IRWXU:
         os.fchmod(fd, 0o700)
-    for name in os.listdir(fd):
+    names = os.listdir(fd)
+    if profile is not None:
+        # Require the pinned profile before removing anything else, even if it disappeared.
+        names = ['profile'] + [name for name in names if name != 'profile']
+    for name in names:
         info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        if name == 'profile' and profile is not None and not os.path.samestat(info, os.fstat(profile)):
+            raise Blocked('unsafe_personal_runtime')
         if not stat.S_ISDIR(info.st_mode):
             os.unlink(name, dir_fd=fd)
             continue
-        if name == 'profile' and profile is not None and not os.path.samestat(info, os.fstat(profile)):
-            raise Blocked('unsafe_personal_runtime')
         child = _open_cleanup_directory(fd, name, info, mount)
         try:
             if not os.path.samestat(info, os.fstat(child)):
