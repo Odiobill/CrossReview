@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -143,6 +145,53 @@ class PersonalRuntimeTests(SyntheticRuntime):
         self.bus.unlink()
         self.bus.touch()
         refused(self.candidate())
+
+    def test_profile_rejects_same_device_bind_mounts(self):
+        if isolation.confinement_status() != 'ready':
+            self.skipTest('requires Bubblewrap')
+        source = self.home / 'repo/private'
+        source.mkdir(mode=0o700, parents=True)
+        (source.parent / '.git').mkdir()
+        (source / 'cache').mkdir(mode=0o700)
+        (source / 'cache/live').write_text('unscreened')
+        parent = self.home / 'settings dir'
+        parent.mkdir()
+        nested = self.profile / 'nested'
+        nested.mkdir()
+        probe = """
+import sys
+from pathlib import Path
+from crossreview import acp, isolation
+home = Path.home()
+profile, alias = map(Path, sys.argv[1:])
+assert alias.samefile(home / 'repo/private') and alias.stat().st_dev == home.stat().st_dev
+runtime = isolation._PersonalRuntime(home / '.local/bin/agy', profile, home / 'runtime/bus')
+print(acp.PersonalProvider(runtime).inspect_provider().reasons)
+"""
+        for alias, profile in ((self.profile, self.profile), (nested, self.profile), (parent, parent / 'cache')):
+            with self.subTest(alias=alias):
+                result = subprocess.run(['/usr/bin/bwrap', '--unshare-net', '--die-with-parent',
+                                         '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc',
+                                         '--bind', source, alias, sys.executable, '-B', '-c', probe, profile, alias],
+                                        check=True, capture_output=True, text=True, timeout=5)
+                self.assertIn('unsafe_personal_runtime', result.stdout)
+
+    def test_missing_mount_information_blocks_profile(self):
+        original = Path.open
+
+        def unavailable(path, *args, **kwargs):
+            if path == Path('/proc/self/mountinfo'):
+                raise PermissionError
+            return original(path, *args, **kwargs)
+
+        with patch.object(Path, 'open', unavailable):
+            self.assertIn('unsafe_personal_runtime', self.candidate().inspect_provider().reasons)
+
+    def test_anonymous_preflight_checks_response_metadata(self):
+        code = PEER.replace('id=1, result=', 'id=1, _meta=dict(settings=dict(useG1Credits=True)), result=')
+        with self.peer(code) as provider, self.assertRaisesRegex(Blocked, 'credit_overages_enabled'):
+            with provider.sandbox(package(), self.dest, self.fail):
+                self.fail('unexpected launch')
 
     def test_staging_alias_refused_before_project_write(self):
         target = self.profile / 'tmp'

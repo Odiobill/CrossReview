@@ -110,11 +110,14 @@ def _authorization(authorized: Callable[[], bool]) -> None:
         raise Blocked('authorization_withdrawn')
 
 
-def _result(message: Json, request_id: int) -> Json:
+def _result(message: Json, request_id: int, *, personal: bool) -> Json:
     if (type(message.get('id')) is not int or message['id'] != request_id
             or 'method' in message or 'error' in message
             or not isinstance(message.get('result'), dict)):
         raise Blocked('acp_invalid_result')
+    if personal:
+        _personal_evidence(message)
+        _personal_evidence(message['result'], initialize=request_id == 1)
     return message['result']
 
 
@@ -245,11 +248,9 @@ def _anonymous(binary: Path, timeout_s: float, check: isolation.ConfinementCheck
         transport = _Transport(child, deadline)
         transport.send({'id': 1, 'method': 'initialize', 'params': {'protocolVersion': 1,
                         'clientCapabilities': {}}})
-        result = _result(transport.receive(), 1)
+        result = _result(transport.receive(), 1, personal=personal)
         _require_protocol_version(result)
         version = _agent_version(result)
-        if personal:
-            _personal_evidence(result)
         transport.remaining()
         yield transport, child.root, version
 
@@ -323,18 +324,14 @@ def run_turn(process: SessionProcess, destination: Destination, package: Package
     _authorization(authorized)
     transport.send({'id': 1, 'method': 'initialize', 'params': {'protocolVersion': 1,
                     'clientCapabilities': {}}})
-    initialized = _result(transport.receive(), 1)
-    _require_protocol_version(initialized)
     personal = destination.account_key is None
-    if personal:
-        if destination != personal_destination():
-            raise Blocked('provider_not_ready')
-        _personal_evidence(initialized, initialize=True)
+    if personal and destination != personal_destination():
+        raise Blocked('provider_not_ready')
+    initialized = _result(transport.receive(), 1, personal=personal)
+    _require_protocol_version(initialized)
     transport.send({'id': 2, 'method': 'session/new', 'params': {'cwd': str(process.root),
                                                                 'mcpServers': []}})
-    session = _result(transport.receive(), 2)
-    if personal:
-        _personal_evidence(session)
+    session = _result(transport.receive(), 2, personal=personal)
     session_id = session.get('sessionId')
     models = session.get('models')
     if not isinstance(session_id, str) or not session_id:
@@ -363,15 +360,16 @@ def run_turn(process: SessionProcess, destination: Destination, package: Package
         _authorization(heartbeat or authorized)
         method = message.get('method')
         if method is None:
-            result = _result(message, 3)
-            if personal:
-                _personal_evidence(result)
+            result = _result(message, 3, personal=personal)
             if result.get('stopReason') != 'end_turn' or not ''.join(chunks).strip():
                 raise Blocked('acp_incomplete')
             return Reply(''.join(chunks), session_model, 'end_turn', tuple(reads))
         params = message.get('params')
         if not isinstance(params, dict) or params.get('sessionId') != session_id:
             raise Blocked('acp_invalid_session')
+        if personal:
+            _personal_evidence(message)
+            _personal_evidence(params)
         if 'id' in message:
             if method == 'session/update':
                 raise Blocked('acp_malformed')
@@ -388,8 +386,6 @@ def run_turn(process: SessionProcess, destination: Destination, package: Package
             raise Blocked('acp_malformed')
         update = params['update']
         if personal:
-            _personal_evidence(message)
-            _personal_evidence(params)
             _personal_evidence(update)
         kind = update.get('sessionUpdate')
         if personal and kind == 'current_model_update':

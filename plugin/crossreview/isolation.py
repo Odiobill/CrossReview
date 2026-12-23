@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import stat
@@ -63,7 +64,7 @@ class _PersonalRuntime:
         # Metadata only, at enrollment and launch, never on the heartbeat path.
         if staging and staging.resolve(strict=True).is_relative_to(self.profile):
             raise Blocked('unsafe_personal_runtime')
-        # A bind mount can alias a subtree without sharing a canonical path.
+        _check_profile_mounts(self.profile)
         staged = staging.stat() if staging else None
         device = self.profile.stat().st_dev
         pending = [self.profile]
@@ -77,6 +78,30 @@ class _PersonalRuntime:
                     pending.append(path)
                 elif not stat.S_ISREG(entry.st_mode) or entry.st_nlink != 1:
                     raise Blocked('unsafe_personal_runtime')
+
+
+def _check_profile_mounts(profile: Path) -> None:
+    # Bind mounts can hide a repository ancestor without changing st_dev.
+    # Scan the namespace once per profile walk, never once per file or heartbeat.
+    home = Path.home()
+    root_seen = False
+    try:
+        with Path('/proc/self/mountinfo').open('rb') as mounts:
+            for line in mounts:
+                _, _, _, _, target, _ = line.split(b' ', 5)
+                # Linux escapes whitespace and backslashes as octal bytes.
+                target = re.sub(rb'\\([0-7]{3})', lambda m: bytes([int(m[1], 8)]), target)
+                mount = Path(os.fsdecode(target))
+                if not mount.is_absolute():
+                    raise Blocked('unsafe_personal_runtime')
+                if target == b'/':
+                    root_seen = True
+                if home in mount.parents and (mount.is_relative_to(profile) or profile.is_relative_to(mount)):
+                    raise Blocked('unsafe_personal_runtime')
+    except (OSError, ValueError) as exc:
+        raise Blocked('unsafe_personal_runtime') from exc
+    if not root_seen:
+        raise Blocked('unsafe_personal_runtime')
 
 
 def _identity(info: os.stat_result) -> _Identity:

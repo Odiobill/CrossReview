@@ -46,6 +46,15 @@ class ACPTest(unittest.TestCase):
                     self.execute(mode, account=None, submitted=lambda: not submitted.append(True))
                 self.assertEqual(submitted, [] if mode in before else [True])
 
+    def test_personal_response_and_permission_metadata(self):
+        before = ("init_envelope", "session_envelope")
+        for mode in before + ("permission_envelope", "permission_params", "final_envelope"):
+            submitted = []
+            with self.subTest(mode=mode):
+                with self.assertRaisesRegex(Blocked, "credit_overages_enabled"):
+                    self.execute(mode, account=None, submitted=lambda: not submitted.append(True))
+                self.assertEqual(submitted, [] if mode in before else [True])
+
     def test_one_turn(self):
         reply = self.execute("normal")
         self.assertEqual(reply.text, "first second")

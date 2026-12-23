@@ -17,11 +17,12 @@ def send(**message):
     sys.stdout.flush()
 
 
-def result(request, **value):
-    send(id=request["id"], result=value)
+def result(request, *, envelope=None, **value):
+    send(id=request["id"], result=value, **(envelope or {}))
 
 
 def run(mode="normal"):
+    paid = {"_meta": {"settings": {"useG1Credits": True}}}
     request = receive()
     assert request["method"] == "initialize"
     info = {"name": "Antigravity ACP Server", "version": "1.6.1"}
@@ -36,7 +37,7 @@ def run(mode="normal"):
         "init_paid": {"agentInfo": info, "useG1Credits": True},
     }.get(mode, {"agentInfo": info})
     result(request, protocolVersion={"protocol_bool": True, "protocol_float": 1.0}.get(mode, 1),
-           **identity)
+           envelope=paid if mode == "init_envelope" else None, **identity)
     request = receive()
     assert request["method"] == "session/new"
     options = [{"id": "mode", "currentValue": "default"}]
@@ -77,7 +78,7 @@ def run(mode="normal"):
     phase, _, case = mode.partition(":")
     if phase in ("pre", "update"):
         metadata["configOptions"] = options + selections[case if phase == "pre" else "split"]
-    result(request, sessionId="session", models={
+    result(request, envelope=paid if mode == "session_envelope" else None, sessionId="session", models={
         "currentModelId": "wrong" if mode == "model" else "gemini-4-neon-high"}, **metadata)
     if mode == "blocked_write":
         time.sleep(10)
@@ -181,11 +182,17 @@ def run(mode="normal"):
         ("read", {"file_path": "b", "AbsolutePath": "/project/b"}, [], "allow_once"),
     ]
     for i, (kind, raw, locations, decision) in enumerate(requests):
-        send(id=100+i, method="session/request_permission", params={
+        params = {
             "sessionId": "session", "toolCall": {"kind": kind, "toolCallId": "call-" + str(i), "rawInput": raw,
                                                       "locations": locations},
             "options": [{"kind": "allow_once", "optionId": "allow_once"},
-                        {"kind": "reject_once", "optionId": "reject_once"}]})
+                        {"kind": "reject_once", "optionId": "reject_once"}]}
+        if mode == "permission_params":
+            params.update(paid)
+        if mode == "untrusted_content":
+            params["toolCall"]["rawOutput"] = paid
+        send(id=100+i, method="session/request_permission", params=params,
+             **(paid if mode == "permission_envelope" else {}))
         assert receive()["result"]["outcome"]["optionId"] == decision
     send(id=900, method="fs/read_text_file", params={"sessionId": "session", "path": "a"})
     assert receive()["error"]["code"] == -32601
@@ -203,7 +210,8 @@ def run(mode="normal"):
                 "sessionId": "other" if mode == "session" else "session",
                 "update": {"sessionUpdate": "agent_message_chunk",
                            "content": {"type": "text", "text": chunk}}})
-    result(request, stopReason="cancelled" if mode == "cancelled" else "end_turn")
+    result(request, envelope=paid if mode == "final_envelope" else None,
+           stopReason="cancelled" if mode == "cancelled" else "end_turn")
 
 
 if __name__ == "__main__":
