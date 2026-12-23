@@ -8,12 +8,12 @@ import shutil
 from threading import Event, Lock, Thread
 from time import monotonic
 
-from .acp import doctor_version, run_turn
+from .acp import PersonalProvider, doctor_version
 from .contracts import Assignment, Blocked, Host, Json, Outcome, REVIEW_KINDS
-from .isolation import ConfinementCheck, sandbox
+from .isolation import ConfinementCheck
 from .provider import (CLI_UNAVAILABLE, MODEL, PREVIEW_LIMIT, PROVIDER,
                        ProviderNotReady, ProviderStatus, blockers,
-                       consent_destination, inspect_provider, readiness, require_ready)
+                       consent_destination, readiness, require_ready)
 from .quota import read_quota
 from .receipts import Ledger
 from .repository import registered, resolve
@@ -29,10 +29,10 @@ def _result(state, reason: str | tuple[str, ...], receipt=None, metadata=None, *
     limitations = (reason,) if isinstance(reason, str) else reason
     guidance = []
     if unsent:
+        if 'personal_runtime_unvalidated' in limitations or 'provider_unavailable' in limitations:
+            guidance.append(PREVIEW_LIMIT)
         if 'provider_unavailable' in limitations:
             guidance.append(CLI_UNAVAILABLE)
-        elif 'account_identity_unsupported' in limitations:
-            guidance.append(PREVIEW_LIMIT)
         guidance.append('No request went to Antigravity for this attempt.')
     if state == 'fallback':
         guidance.append('The native route allows one independent local review of this scope. '
@@ -89,9 +89,11 @@ class Service:
         self._quota_cache_lock = Lock()
         self._quota_cache = None
         self._production = provider is None
-        self.inspect = provider.inspect_provider if provider else inspect_provider
-        self.sandbox = provider.sandbox if provider else sandbox
-        self.turn = provider.run_turn if provider else run_turn
+        if self._production:
+            provider = PersonalProvider()
+        self.inspect = provider.inspect_provider
+        self.sandbox = provider.sandbox
+        self.turn = provider.run_turn
 
     def _authorize(self, host, repo, dest, assignment, ask, cancel, manual=False):
         challenge = self.store.begin(repo.key, dest, assignment, manual)

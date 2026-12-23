@@ -15,7 +15,10 @@ MODEL = 'gemini-4-neon-high'
 PERSONAL_VERSION = '1.6.1'
 
 
-PREVIEW_LIMIT = 'Live Antigravity reviews and delegation are blocked in this preview.'
+PREVIEW_LIMIT = ('Live Antigravity reviews, delegation and enrollment are blocked in this preview. '
+                 'The signed-in runtime needs validation.')
+PERSONAL_POLICY = ('Personal mode trusts the current CLI sign-in and requests paid fallback off. '
+                   'The account, requested model and billing remain unverified. Charges are possible.')
 CLI_UNAVAILABLE = 'The agy CLI is unavailable.'
 _SYSTEM_CLI = Path('/usr/bin/agy')
 _NATIVE_CLI = Path('/usr/lib/antigravity-cli/agy')
@@ -84,11 +87,9 @@ def settings() -> Json:
 
 
 def inspect_provider(probe: Callable[[str], Json] | None = None) -> ProviderStatus:
-    """Discover the CLI without authentication or a model call.
+    """Legacy account probe for offline checks. PersonalProvider handles live policy.
 
-    The optional offline capability probe supplies recorded synthetic results.
-    CLI 1.5.30 exposes no verified command for the stable account ID or
-    effective credit setting, so production discovery cannot report readiness.
+    Only a supplied capability probe can provide account-specific evidence.
     """
     executable = shutil.which('agy')
     if executable is None:
@@ -161,17 +162,14 @@ def require_ready(status: ProviderStatus) -> Destination:
 def readiness(reasons: tuple[str, ...], version_check: Json | None = None) -> Json:
     if not reasons:
         return dict(state='ready', summary='Eligible for consent. Assignments require approval and a '
-                                           'separate session check. Paid fallback is requested off, '
-                                           'but billing protection is unverified.')
-    parts = [PREVIEW_LIMIT]
+                                           'separate session check. ' + PERSONAL_POLICY)
+    parts = [PREVIEW_LIMIT, PERSONAL_POLICY]
     if 'provider_unavailable' in reasons:
         parts.append(CLI_UNAVAILABLE)
-    elif 'account_identity_unsupported' in reasons:
-        parts.append('Account identity and paid credit protection checks are unsupported. '
-                     'The requested model and sign-in isolation remain unverified.')
+    elif 'personal_runtime_unvalidated' in reasons:
         state = (version_check or {}).get('state')
         parts.append({
-            'verified': 'Doctor verified only the CLI version.',
+            'verified': 'Doctor verified only the anonymous CLI version.',
             'failed': 'The CLI version check failed.',
             'unsupported': 'Doctor skipped the version check for an unsupported installation.',
             'unavailable': 'The local sandbox is unavailable for the version check.',

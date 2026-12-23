@@ -1,6 +1,7 @@
 """Offline repository-wide consent using synthetic sign-ins and local Git fixtures."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
@@ -14,6 +15,7 @@ from crossreview.state import Store
 from tests.cases import case
 from tests.fakes import Decisions, Provider
 from tests.repos import link, make_repo, run
+from tests.test_personal_runtime import SyntheticRuntime
 
 
 class PersonalTests(unittest.TestCase):
@@ -159,3 +161,90 @@ class PersonalTests(unittest.TestCase):
         self.assertEqual(status['readiness']['state'], 'blocked')
         self.assertIn('missing_runtime', self.execute().limitations)
         self.assertEqual(self.provider.prompt_count, 0)
+
+
+class PersonalIntegrationTests(SyntheticRuntime):
+    def setUp(self):
+        super().setUp()
+        root = make_repo(self.home / 'repo')
+        (root / 'file.txt').write_text('updated')
+        self.host = Host(root, 'review', 'main', False)
+        self.job = replace(case('ordinary'), base='HEAD', head=None, target_mode='working', context_paths=())
+        self.store = Store(self.home / 'private/state')
+        self.ask = Decisions('accept')
+        self.log = self.profile / 'prompts'
+
+    def assignment_peer(self, version='1.6.1', model='gemini-4-neon-high'):
+        fixtures = Path(__file__).with_name('fixtures')
+        data = json.loads((fixtures / 'replies.json').read_text().replace('src.py', 'file.txt'))
+        replies = dict(ordinary=data['ordinary']['negative']['body'], delegate=data['delegate']['draft']['body'])
+        code = (fixtures / 'personal_peer.py').read_text()
+        return self.peer(code + f'run({version!r}, {model!r}, {replies!r})')
+
+    def test_personal_end_to_end(self):
+        with self.assignment_peer() as provider:
+            service = Service(self.store, provider)
+            for kind in ('ordinary', 'delegate'):
+                host = replace(self.host, request_id=kind)
+                job = replace(self.job, kind=kind)
+                outcome = service.execute(host, job, self.ask, Event())
+                self.assertEqual(outcome.state, 'complete')
+                self.assertEqual(outcome.route, 'external')
+                self.assertTrue(outcome.metadata['possibly_disclosed'])
+                if kind == 'ordinary':
+                    self.assertEqual(outcome.decision, 'open')
+                    self.assertEqual(outcome.evidence[0].evidence, 'file.txt')
+                else:
+                    self.assertEqual(outcome.decision, 'delivered')
+                    self.assertEqual(outcome.sources, ('file.txt',))
+                duplicate = service.execute(host, job, self.ask, Event())
+                self.assertEqual((duplicate.state, duplicate.route), ('pending', 'none'))
+                self.assertEqual(duplicate.receipt_id, outcome.receipt_id)
+            self.assertEqual([form.dest for form in self.ask.forms], [self.dest])
+            self.assertEqual(self.log.read_text().splitlines(), ['ordinary', 'delegate'])
+
+    def test_matching_anonymous_version_cannot_activate_a_saved_grant(self):
+        with self.assignment_peer() as provider:
+            Service(self.store, provider).manage(self.host, 'enable', self.ask)
+            service = Service(Store(self.store.path))
+            doctor = service.manage(self.host, 'doctor', self.fail)
+            self.assertEqual(doctor['version'], '1.6.1')
+            self.assertEqual(doctor['version_check']['state'], 'verified')
+            self.assertEqual(doctor['grant'], 'enabled')
+            self.assertIn('personal_runtime_unvalidated', doctor['reasons'])
+            self.assertEqual(doctor['readiness']['state'], 'blocked')
+            with self.assertRaisesRegex(Blocked, 'provider_not_ready'):
+                service.manage(self.host, 'enable', self.fail)
+            outcome = service.execute(self.host, self.job, self.fail, Event())
+            self.assertIn('personal_runtime_unvalidated', outcome.limitations)
+            self.assertEqual(outcome.route, 'native')
+            self.assertIsNone(outcome.metadata)
+            self.assertFalse(self.log.exists())
+
+    def test_exposure_begins_at_personal_launch_before_prompt(self):
+        for version, model, disclosed in (('1.6.0', 'gemini-4-neon-high', False), ('1.6.1', 'other', True)):
+            with self.subTest(version=version), self.assignment_peer(version, model) as provider:
+                host = replace(self.host, request_id=version)
+                outcome = Service(self.store, provider).execute(host, self.job, self.ask, Event())
+                self.assertEqual(outcome.route, 'native')
+                self.assertIs(outcome.metadata['possibly_disclosed'], disclosed)
+                if disclosed:
+                    self.assertIn('acp_model_mismatch', outcome.limitations)
+                    self.assertNotIn('no request', outcome.details['summary'].lower())
+                self.assertFalse(self.log.exists())
+
+    def test_restricted_requests_cannot_enroll_or_prompt(self):
+        with self.assignment_peer() as provider:
+            service = Service(self.store, provider)
+            for reason, host in (('restricted_controller', replace(self.host, local_only=True)),
+                                 ('restricted_controller', replace(self.host, role='child')),
+                                 ('vault_reserved', self.host)):
+                if reason == 'vault_reserved':
+                    with self.store.transaction() as con:
+                        self.store.reserve_vault(con, resolve(host.primary, None).key)
+                with self.assertRaisesRegex(Blocked, reason):
+                    service.manage(host, 'enable', self.ask)
+                self.assertIn(reason, service.execute(host, self.job, self.ask, Event()).limitations)
+                self.assertNotEqual(service.manage(host, 'status', self.fail)['grant'], 'enabled')
+            self.assertFalse(self.ask.forms)
+            self.assertFalse(self.log.exists())

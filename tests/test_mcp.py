@@ -10,8 +10,8 @@ from threading import Event, Thread
 import unittest
 from unittest.mock import Mock, patch
 
+from crossreview.acp import PersonalProvider
 from crossreview.mcp import serve
-from crossreview.provider import inspect_provider
 from crossreview.service import Service
 from crossreview.state import Store
 from tests.fakes import Provider
@@ -439,8 +439,8 @@ class ProtocolTests(unittest.TestCase):
 
     def test_blocked_enable_explains_without_enrollment(self):
         self.init()
-        with patch('crossreview.provider.shutil.which', return_value=None):
-            self.provider.status = inspect_provider()
+        with patch('crossreview.acp.shutil.which', return_value=None):
+            self.provider.status = PersonalProvider().inspect_provider()
         self.call(1, 'manage', action='enable')
         result = self.read()['result']
         self.assertTrue(result['isError'])
@@ -461,8 +461,8 @@ class ProtocolTests(unittest.TestCase):
 
     def test_blocked_assignments_keep_all_reasons_and_route_only_once(self):
         self.init()
-        with patch('crossreview.provider.shutil.which', return_value='/synthetic/agy'):
-            self.provider.status = inspect_provider()
+        with patch('crossreview.acp.shutil.which', return_value='/synthetic/agy'):
+            self.provider.status = PersonalProvider().inspect_provider()
         self.job['purpose'] = 'PRIVATE'
         receipt = None
         for number, (tool, extra, state, route) in enumerate((
@@ -480,12 +480,12 @@ class ProtocolTests(unittest.TestCase):
                     self.assertTrue(receipt)
                 else:
                     self.assertEqual(data['receipt_id'], receipt if number == 2 else None)
-                self.assertEqual(data['limitations'], ['account_identity_unsupported',
-                                 'effective_credits_unsupported', 'model_unverified',
+                self.assertEqual(data['limitations'], ['personal_runtime_unvalidated',
                                  'version_unverified', 'provider_sign_in_isolation_unverified'])
                 self.assertEqual(data['details']['mode'], 'personal')
                 summary = data['details']['summary'].lower()
                 self.assertIn('blocked', summary)
+                self.assertIn('signed-in', summary)
                 self.assertIn('no request', summary)
                 self.assertIn('antigravity', summary)
                 self.assertIn('this attempt', summary)

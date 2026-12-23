@@ -14,7 +14,6 @@ from unittest.mock import patch
 
 from crossreview.contracts import Blocked, Host
 from crossreview.isolation import _confined, confinement_status
-from crossreview.provider import inspect_provider
 from crossreview.service import Service
 from crossreview.state import Store
 from tests.cases import case
@@ -67,19 +66,18 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(result['readiness']['state'], 'blocked')
         summary = result['readiness']['summary'].lower()
         for word in ('preview', 'live', 'delegation', 'local', 'quota', 'signing in',
-                     'unsupported', 'identity', 'credit', 'requested model', 'isolation'):
+                     'signed-in', 'current cli sign-in', 'paid fallback off', 'charges', 'requested model'):
             self.assertIn(word, summary)
         self.assertLess(len(summary), 500)
 
     def test_only_doctor_initializes_and_never_grants(self):
-        before = inspect_provider()
         status = self.service.manage(self.host, 'status', self.fail)
-        self.assertEqual(status['reasons'], before.reasons)
-        self.assertEqual(status['reasons'], ('account_identity_unsupported', 'effective_credits_unsupported',
-                                             'model_unverified', 'version_unverified',
+        self.assertEqual(status['grant'], 'missing')
+        self.assertEqual(status['reasons'], ('personal_runtime_unvalidated', 'version_unverified',
                                              'provider_sign_in_isolation_unverified'))
         self.assert_preview(status)
         self.service.manage(self.host, 'disable', self.fail)
+        status = self.service.manage(self.host, 'status', self.fail)
         injected = Service(self.service.store, Provider()).manage(self.host, 'doctor', self.fail)
         self.assertEqual(injected['version'], '1.0.0')
         self.assertEqual(injected['reasons'], ())
@@ -89,13 +87,16 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(result['version'], '1.5.30')
         self.assertEqual(result['version_check']['state'], 'verified')
         self.assert_preview(result)
-        self.assertEqual(result['reasons'], tuple(r for r in before.reasons if r != 'version_unverified'))
+        self.assertEqual(result['reasons'], tuple(r for r in status['reasons'] if r != 'version_unverified'))
         self.assertEqual(result['quota'], dict(state='not_checked'))
         package, binary, args, *_ = self.launch.call_args.args
         self.assertEqual((package.files, package.prompt, binary), ({}, b'', self.cli))
         self.assertIn('acp', args)
         self.assertIn('--disable-telemetry', args)
-        self.assertEqual(inspect_provider(), before)
+        self.assertEqual(result['grant'], 'disabled')
+        self.assertIsNone(result['account'])
+        self.assertIsNone(result['credits_protected'])
+        self.assertEqual(self.service.manage(self.host, 'status', self.fail), status)
         with self.assertRaisesRegex(Blocked, 'provider_not_ready'):
             self.service.manage(self.host, 'enable', self.fail)
         job = replace(case('ordinary'), base='HEAD', head=None, target_mode='working', context_paths=())

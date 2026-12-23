@@ -1,3 +1,4 @@
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -6,6 +7,11 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 
+from crossreview.provider import personal_destination
+from crossreview.repository import resolve
+from crossreview.state import Store
+from tests.repos import make_repo
+from tools.acceptance import vault_client
 from tools.build_plugin import build
 
 
@@ -18,7 +24,7 @@ class PluginTests(unittest.TestCase):
             source_version = json.loads(source.read_text())['version']
             self.assertEqual(manifest['name'], 'crossreview')
             self.assertEqual(manifest['version'], source_version)
-            self.assertEqual(manifest['version'], '0.1.2')
+            self.assertEqual(manifest['version'], '0.1.3')
             self.assertIn('personal', manifest['description'].lower())
             self.assertIn('blocked', manifest['interface']['longDescription'].lower())
             self.assertRegex(source_version, r'\A(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}\Z')
@@ -65,6 +71,39 @@ class PluginTests(unittest.TestCase):
             self.assertIn('durable workflow', skill.split('---')[1])
             self.assertIn("new evidence", skill.lower())
             self.assertIn("vault", self.manifest["description"].lower())
+
+    def test_packaged_preview_cannot_enroll_or_dispatch(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        stage = build(home / 'plugin')
+        repo = make_repo(home / 'repo')
+        (repo / 'file.txt').write_text('updated')
+        cli = home / 'bin/agy'
+        cli.parent.mkdir()
+        cli.write_text('#!/bin/sh\ntouch "$HOME/launched"\n')
+        cli.chmod(0o700)
+        job = dict(kind='ordinary', purpose='check', origin='user',
+                   target_mode='working', base='HEAD', deliverable='review')
+        with vault_client(home, stage, Counter()) as call:
+            self.assertEqual(call('manage', action='enable', personal=True)['reason'], 'invalid_arguments')
+            blocked = call('manage', action='enable')
+            self.assertEqual(blocked['reason'], 'provider_not_ready')
+            self.assertIn('personal_runtime_unvalidated', blocked['reasons'])
+            self.assertIn('signed-in', blocked['readiness']['summary'].lower())
+            self.assertEqual(call('manage', action='status')['grant'], 'missing')
+        store = Store(home / '.local/state/crossreview/state.sqlite3')
+        challenge = store.begin(resolve(repo, None).key, personal_destination(), 'prior', True)
+        store.decide(challenge, 'accept')
+        with vault_client(home, stage, Counter()) as call:
+            status = call('manage', action='status')
+            self.assertEqual(status['grant'], 'enabled')
+            self.assertEqual(status['readiness']['state'], 'blocked')
+            self.assertEqual(call('manage', action='enable')['reason'], 'provider_not_ready')
+            self.assertEqual(call('review', **job)['route'], 'native')
+            self.assertEqual(call('review', **job)['state'], 'pending')
+            self.assertEqual(call('review', external_only=True, **job)['route'], 'none')
+            self.assertEqual(call('delegate', **dict(job, kind='delegate'))['route'], 'none')
+            self.assertEqual(call('manage', action='disable')['grant'], 'disabled')
+        self.assertFalse((home / 'launched').exists())
 
     def test_packaged_commands(self):
         with tempfile.TemporaryDirectory() as temporary:
