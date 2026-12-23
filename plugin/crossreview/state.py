@@ -128,7 +128,7 @@ class Store:
     def _key(repo, dest):
         # SQLite NULLs neither compare equal nor enforce uniqueness in a composite key.
         if dest.account_key is None:
-            return repo, f"{dest.provider}/personal-v1", "", dest.model
+            return repo, f"{dest.provider}/personal-v2", "", dest.model
         return repo, dest.provider, dest.account_key, dest.model
 
     @staticmethod
@@ -142,12 +142,12 @@ class Store:
             self._key(repo, dest),
         ).fetchone()
         if row is None and not disabled and dest.account_key is None:
-            # Personal approval spans sign-ins. Honor prior refusals and
-            # pending forms from any account, never legacy permissions.
+            # Carry over restrictions from account-bound and narrow personal
+            # consent. Neither granted access to the native profile and worktree.
             row = con.execute(
-                "SELECT decision FROM decisions WHERE repo=? AND provider=? "
+                "SELECT decision FROM decisions WHERE repo=? AND provider IN (?, ?) "
                 "AND decision IN ('declined', 'awaiting') ORDER BY decision='declined' DESC LIMIT 1",
-                (repo, dest.provider),
+                (repo, dest.provider, f"{dest.provider}/personal-v1"),
             ).fetchone()
         return Grant(repo, dest, row[0] if row else ("disabled" if disabled else "missing"), generation)
 
@@ -191,8 +191,8 @@ class Store:
             ).fetchone():
                 return None
             if not manual and dest.account_key is None and con.execute(
-                "SELECT 1 FROM cancelled WHERE repo=? AND provider=? AND assignment=?",
-                (repo, dest.provider, assignment),
+                "SELECT 1 FROM cancelled WHERE repo=? AND provider IN (?, ?) AND assignment=?",
+                (repo, dest.provider, f"{dest.provider}/personal-v1", assignment),
             ).fetchone():
                 return None
             previous = grant.decision

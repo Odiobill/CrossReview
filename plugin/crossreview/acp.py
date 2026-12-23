@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import json
 import math
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import re
 import select
 import shutil
@@ -22,7 +22,7 @@ from .screen import Package
 
 MAX_FRAME = 40 * 1024 * 1024
 MAX_REPLY = 1024 * 1024
-PATH_FIELDS = {'path', 'Path', 'filePath', 'file_path', 'AbsolutePath'}
+AskPermission = Callable[[str, float, Callable[[], bool]], str]
 
 
 @dataclass(frozen=True)
@@ -30,7 +30,6 @@ class Reply:
     text: str
     model: str
     status: str
-    observed_reads: tuple[str, ...]
 
 
 def _unique_object(pairs: list[tuple]) -> Json:
@@ -138,80 +137,80 @@ def _result(message: Json, request_id: int, *, personal: bool) -> Json:
     return message['result']
 
 
-def _path(value: object, root: PurePosixPath) -> str | None:
-    if not isinstance(value, str) or not value or '\x00' in value:
-        return None
-    path = PurePosixPath(value)
-    if '..' in path.parts:
-        return None
-    if path.is_absolute():
-        try:
-            path = path.relative_to(root)
-        except ValueError:
-            return None
-    return str(path)
-
-
-def _read_target(call: Json, root: PurePosixPath) -> str | None:
-    if call.get('kind') != 'read':
-        return None
-    raw = call.get('rawInput')
-    locations = call.get('locations', [])
-    if (not isinstance(raw, dict) or not raw.keys() <= PATH_FIELDS
-            or not isinstance(locations, list)):
-        return None
-    paths = [_path(value, root) for key, value in raw.items() if key in PATH_FIELDS]
-    if not paths:
-        return None
-    for location in locations:
-        if not isinstance(location, dict) or 'path' not in location:
-            return None
-        paths.extend(_path(value, root) for key, value in location.items() if key in PATH_FIELDS)
-    return paths[0] if all(path == paths[0] for path in paths) else None
-
-
 def _merge_call(calls: dict[str, Json], update: Json) -> Json:
     call_id = update.get('toolCallId')
-    if not isinstance(call_id, str) or not call_id:
+    if not isinstance(call_id, str) or not call_id.strip():
         raise Blocked('acp_malformed')
-    previous = calls.setdefault(call_id, {})
-    for field in ('kind', 'rawInput', 'locations'):
-        if field in update:
-            if field in previous and previous[field] != update[field]:
-                raise Blocked('acp_conflict')
-            previous[field] = update[field]
-    return previous
+    # Native progress may refine any of these fields. Keep only display data.
+    call = calls.pop(call_id, {})
+    if update.get('sessionUpdate') == 'tool_call':
+        call.clear()
+    for key in ('title', 'kind', 'rawInput', 'locations'):
+        if key in update:
+            call[key] = update[key]
+    return call
 
 
-def _permission(transport: _Transport, message: Json, params: Json, root: PurePosixPath,
-                package: Package, reads: list[str], authorized: Callable[[], bool],
-                calls: dict[str, Json]) -> None:
-    call = params.get('toolCall')
-    options = params.get('options')
-    if not isinstance(call, dict) or not isinstance(options, list):
-        raise Blocked('acp_malformed')
-    merged = _merge_call(calls, call)
-    target = _read_target(merged, root)
-    allow = target in package.files and target not in reads
-    decision = 'allow_once' if allow else 'reject_once'
+def _nonblank(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _permission_details(call: Json) -> str | None:
+    title = call.get('title')
+    raw = call.get('rawInput')
+    locations = call.get('locations') or []
+    if (title is not None and not _nonblank(title)
+            or not isinstance(locations, list)
+            or any(not isinstance(loc, dict) or not _nonblank(loc.get('path')) for loc in locations)):
+        return None
+    if not (title or locations or _nonblank(raw) or isinstance(raw, (dict, list)) and raw):
+        return None
+    # Keep the entire input visible. Do not elicit on truncated commands.
+    details = json.dumps(call, indent=2, allow_nan=False)
+    return details if len(details) <= 4096 else None
+
+
+def _once_option(options: object) -> str | None:
+    if not isinstance(options, list):
+        return None
     ids = set()
-    choices = []
+    choice = None
     for option in options:
-        if (not isinstance(option, dict) or option.get('kind') not in
-                ('allow_once', 'allow_always', 'reject_once', 'reject_always')
-                or not isinstance(option.get('optionId'), str) or not option['optionId']
-                or option['optionId'] in ids):
-            raise Blocked('acp_invalid_permission')
-        ids.add(option['optionId'])
-        if option['kind'] == decision:
-            choices.append(option['optionId'])
-    if len(choices) != 1:
-        raise Blocked('acp_invalid_permission')
-    _authorization(authorized)
-    transport.send({'id': message['id'], 'result': {'outcome': {'outcome': 'selected',
-                                                                'optionId': choices[0]}}})
-    if allow:
-        reads.append(target)
+        if not isinstance(option, dict):
+            return None
+        kind = option.get('kind')
+        ident = option.get('optionId')
+        if (kind not in ('allow_once', 'allow_always', 'reject_once', 'reject_always')
+                or not _nonblank(ident) or ident in ids
+                or 'name' in option and not _nonblank(option['name'])):
+            return None
+        ids.add(ident)
+        if kind == 'allow_once':
+            if choice is not None:
+                return None
+            choice = ident
+    return choice
+
+
+def _permission(transport: _Transport, message: Json, calls: dict[str, Json],
+                ask: AskPermission | None, authorized: Callable[[], bool], current: Callable[[], bool]) -> None:
+    params = message['params']
+    if not isinstance(params.get('toolCall'), dict) or 'result' in message or 'error' in message:
+        raise Blocked('acp_malformed')
+    call = _merge_call(calls, params['toolCall'])
+    option = _once_option(params.get('options'))
+    outcome = {'outcome': 'cancelled'}
+    if ask and option and (details := _permission_details(call)):
+        _authorization(authorized)
+        transport.remaining()
+        if ask(details, transport.deadline, current) == 'accept':
+            outcome = {'outcome': 'selected', 'optionId': option}
+
+    def check():
+        _authorization(authorized)
+        transport.remaining()
+
+    transport.send({'id': message['id'], 'result': {'outcome': outcome}}, before_write=check)
 
 
 def _require_protocol_version(result: Json) -> None:
@@ -350,7 +349,8 @@ def _session_selection(session: Json, model: str) -> set[str]:
 
 def run_turn(process: SessionProcess, destination: Destination, package: Package,
              authorized: Callable[[], bool], mark_submitted: Callable[[], bool],
-             timeout_s: float = 300, *, heartbeat: Callable[[], bool] | None = None) -> Reply:
+             timeout_s: float = 300, *, heartbeat: Callable[[], bool] | None = None,
+             ask_permission: AskPermission | None = None) -> Reply:
     transport = _Transport(process, time.monotonic() + min(timeout_s, 300))
     _authorization(authorized)
     transport.send({'id': 1, 'method': 'initialize', 'params': {'protocolVersion': 1,
@@ -406,7 +406,6 @@ def run_turn(process: SessionProcess, destination: Destination, package: Package
                    before_write=check_pending if personal else None)
     chunks = []
     size = 0
-    reads = []
     calls: dict[str, Json] = {}
     request_ids: set[int | str] = set()
     while True:
@@ -417,7 +416,7 @@ def run_turn(process: SessionProcess, destination: Destination, package: Package
             result = _result(message, 3, personal=personal)
             if result.get('stopReason') != 'end_turn' or not ''.join(chunks).strip():
                 raise Blocked('acp_incomplete')
-            return Reply(''.join(chunks), session_model, 'end_turn', tuple(reads))
+            return Reply(''.join(chunks), session_model, 'end_turn')
         params = message.get('params')
         if not isinstance(params, dict) or params.get('sessionId') != session_id:
             raise Blocked('acp_invalid_session')
@@ -432,7 +431,7 @@ def run_turn(process: SessionProcess, destination: Destination, package: Package
                 raise Blocked('acp_malformed')
             request_ids.add(request_id)
             if method == 'session/request_permission':
-                _permission(transport, message, params, PurePosixPath(process.root), package, reads, authorized, calls)
+                _permission(transport, message, calls, ask_permission, authorized, heartbeat or authorized)
             else:
                 transport.send({'id': message['id'], 'error': {'code': -32601, 'message': 'Unsupported method'}})
             continue
@@ -469,7 +468,9 @@ def run_turn(process: SessionProcess, destination: Destination, package: Package
                 raise Blocked('acp_oversized')
             chunks.append(chunk)
         elif kind in ('tool_call', 'tool_call_update'):
-            _merge_call(calls, update)
+            progress = _merge_call(calls, update)
+            if update.get('status') not in ('completed', 'failed'):
+                calls[update['toolCallId']] = progress
 
 
 class PersonalProvider:

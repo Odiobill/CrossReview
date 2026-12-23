@@ -41,6 +41,19 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(prompt['files'], {'context.txt': 'selected context'})
         self.assertNotIn(b'different checkout', package.prompt)
 
+    def test_selected_project_instructions_are_screened_data(self):
+        path = self.repo / 'AGENTS.md'
+        path.write_text('Project instructions')
+        job = replace(self.job, target_mode='working', untracked_paths=('AGENTS.md',))
+        try:
+            package = prepare(self.snapshot(job), job)
+        except Blocked as error:
+            self.fail(f'selected instructions excluded: {error.code}')
+        self.assertEqual(json.loads(package.prompt)['files']['AGENTS.md'], 'Project instructions')
+        path.write_bytes(SECRET)
+        with self.assertRaisesRegex(Blocked, 'suspected_secret'):
+            prepare(self.snapshot(job), job)
+
     def test_large_worktree_only_freezes_selected_bytes(self):
         for index in range(10001):
             (self.repo / str(index)).touch()

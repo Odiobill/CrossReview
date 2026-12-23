@@ -4,6 +4,7 @@ from dataclasses import asdict
 import json
 from pathlib import Path
 from threading import Event, Lock
+from time import monotonic
 from typing import BinaryIO
 from uuid import uuid4
 
@@ -125,17 +126,17 @@ def _enrollment_message(challenge: Challenge) -> str:
 
 Project · {json.dumps(challenge.project)} and current worktree {json.dumps(challenge.target)}
 Destination · Google through Antigravity, requested model {dest.model}, using {sign_in}.
-Scope · independent reviews and explicitly delegated read-only tasks, including future changes in all linked worktrees on this machine
-Sharing · Google may receive and retain eligible code, documentation, changes and task material, including unchanged files beyond the initial selection. Filters can miss secrets.
-Access · Each assignment uses a fresh temporary CLI profile. Antigravity may refresh credentials and write history or cache. Desktop bus and network access can extend beyond one credential or Google endpoint.
-Usage · consumes plan quota. CrossReview requests paid fallback off, but charges are possible.
+Scope · Independent reviews and explicit read-only delegation across all linked worktrees on this machine, including future changes. CrossReview asks for read-only work. The CLI's own permissions determine what it can do.
+Access · Antigravity uses your existing CLI profile and the full worktree, including unchanged, untracked and ignored data. Antigravity can follow project instructions, run hooks and commands, and modify files. Actions the CLI already allows can run without asking you.
+Sharing · Prompt filters can miss secrets and do not limit native access. Google may receive and retain project and task data beyond the selection. Desktop bus and network access may reach other services.
+Usage · Uses plan quota. CrossReview requests paid fallback off. The account and billing limits are unverified and charges are possible.
 Duration · until revoked with `$crossreview disable`. Previously disclosed material cannot be recalled.
 
 Enable · Decline"""
 
 
 def _form(field, message, version):
-    title = 'Enable' if field == 'enable' else 'Refresh quota'
+    title = {'enable': 'Enable', 'refresh_quota': 'Refresh quota', 'allow_once': 'Allow once'}[field]
     flag = dict(type='boolean', title=title, default=False)
     params = dict(message=message, requestedSchema=dict(type='object', required=[field],
                                                         properties={field: flag}))
@@ -167,14 +168,15 @@ def _result(data, failed):
 
 
 class _Call:
-    def __init__(self, send, version, forms):
+    def __init__(self, send, version, forms, lock):
+        self.lock = lock
         self.send = send
         self.version = version
         self.forms = forms
         self.cancel = Event()
         self.ready = Event()
         self.form_id = self.field = None
-        self.consent = None
+        self.consent = self.answer = None
 
     def stop(self, reason):
         self.cancel.set()
@@ -190,20 +192,38 @@ class _Call:
             'your Antigravity CLI sign-in and may update local logs or cache. No project '
             'data is sent. Quota and reset times are shared with Codex.'))
 
-    def _ask(self, field, message):
-        if self.cancel.is_set():
-            return 'cancel'
-        if not self.forms:
-            self.consent = 'unsupported' if self.interactive else 'noninteractive'
-            return 'form_unavailable'
-        self.field = field
-        self.form_id = uuid4().hex
-        self.send(id=self.form_id, method='elicitation/create', params=_form(field, message, self.version))
-        if not self.ready.wait(FORM_TIMEOUT):
-            self.ready.set()
-            self.consent = 'timeout'
-            return 'form_unavailable'
-        choice = self.consent
+    def ask_permission(self, details, deadline, current):
+        message = 'Allow this Antigravity action once? Antigravity supplied these details.\n\n' + details
+        return self._ask('allow_once', message, deadline, current)
+
+    def _ask(self, field, message, deadline=None, current=None):
+        with self.lock:
+            if self.cancel.is_set():
+                return 'cancel'
+            if not self.forms:
+                self.consent = 'unsupported' if self.interactive else 'noninteractive'
+                return 'form_unavailable'
+            # Publish the entire new correlation under the reader's lock.
+            self.ready.clear()
+            self.answer = None
+            self.field = field
+            self.form_id = uuid4().hex
+        end = monotonic() + FORM_TIMEOUT
+        if deadline is not None:
+            end = min(end, deadline)
+        try:
+            self.send(id=self.form_id, method='elicitation/create', params=_form(field, message, self.version))
+            while (remaining := end - monotonic()) > 0:
+                if self.ready.wait(min(remaining, 0.1) if current else remaining):
+                    break
+                if current and not current():
+                    return 'cancel'
+        finally:
+            with self.lock:
+                self.form_id = None
+                choice = self.answer if monotonic() < end and self.answer else 'timeout'
+                if not self.cancel.is_set() and field != 'allow_once':
+                    self.consent = choice
         if self.cancel.is_set() or choice == 'cancel':
             return 'cancel'
         return choice if choice in ('accept', 'decline') else 'form_unavailable'
@@ -236,7 +256,7 @@ class _Call:
             failed = args['action'] == 'enable' and data['grant'] != 'enabled'
         else:
             job = parse(name, args, host)
-            outcome = service.execute(host, job, self.ask, self.cancel)
+            outcome = service.execute(host, job, self.ask, self.cancel, ask_permission=self.ask_permission)
             data = asdict(outcome)
             failed = outcome.state != 'complete'
         if self.consent:
@@ -296,7 +316,7 @@ class _Session:
                     for call in self.calls.values():
                         if call.form_id == ident and not call.ready.is_set():
                             valid = set(msg) == {'jsonrpc', 'id', 'result'}
-                            call.consent = _choice(msg['result'], call.field) if valid else 'form_error'
+                            call.answer = _choice(msg['result'], call.field) if valid else 'form_error'
                             call.ready.set()
             return
         method = msg['method']
@@ -341,7 +361,7 @@ class _Session:
         with self.lock:
             if len(self.calls) >= 8:
                 return self.error(ident, -32000, 'Busy')
-            call = self.calls[ident] = _Call(self.send, self.version, self.forms)
+            call = self.calls[ident] = _Call(self.send, self.version, self.forms, self.lock)
             self.pool.submit(self.work, ident, call, params)
 
 

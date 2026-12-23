@@ -62,8 +62,6 @@ def _path(name: str) -> str | None:
     except UnicodeError as exc:
         raise Blocked('unsafe_disclosure_path') from exc
     parts = [part.lower() for part in path.parts]
-    if parts[0] in {'.agents', '.agent', '_agents', '_agent', 'agents.md', 'gemini.md'}:
-        return 'provider_customization'
     if any(part.startswith('.env') or part in {
         '.ssh', '.aws', '.gnupg', '.codex', '.netrc', '.npmrc', '.pypirc', 'credentials',
         'credentials.json', 'secrets', 'chat', 'chats', 'transcripts', 'logs',

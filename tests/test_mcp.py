@@ -1,5 +1,6 @@
 import hashlib
 import json
+from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
 import socket
@@ -10,12 +11,15 @@ from threading import Event, Thread
 import unittest
 from unittest.mock import Mock, patch
 
-from crossreview.acp import PersonalProvider
+from crossreview.acp import PersonalProvider, run_turn
+from crossreview.isolation import _start
 from crossreview.mcp import serve
+from crossreview.provider import personal_status
 from crossreview.service import Service
 from crossreview.state import Store
 from tests.fakes import Provider
 from tests.repos import make_repo, run
+from tests.test_acp import permission, script
 
 
 class ProtocolTests(unittest.TestCase):
@@ -501,7 +505,6 @@ class ProtocolTests(unittest.TestCase):
         self.service.read_quota.assert_not_called()
 
     def test_personal_consent(self):
-        from crossreview.provider import personal_status
         self.provider.status = personal_status()
         self.init()
         self.call(1, 'manage', action='enable', enable=True)
@@ -512,11 +515,12 @@ class ProtocolTests(unittest.TestCase):
         message = params['message']
         for phrase in ('Google', 'Antigravity', 'requested model gemini-4-neon-high',
                        'account', 'switch', 'linked worktrees', 'unchanged', 'miss',
-                       'retain', 'charges are possible', 'temporary CLI profile',
+                       'retain', 'charges are possible', 'existing CLI profile', 'ignored', 'hooks',
+                       'full worktree', 'permissions',
                        'existing desktop sign-in', 'bus', 'network',
                        'quota', 'read-only', '$crossreview disable', next(iter(self.meta['workspaces']))):
             self.assertIn(phrase, message)
-        self.assertNotIn('existing cli profile', message.lower())
+        self.assertNotIn('temporary cli profile', message.lower())
         self.assertNotIn('test-account', message)
         self.assertNotIn('overages disabled', message)
         self.send(id=self.forms[0]['id'], result=dict(action='accept', content=dict(enable=True)))
@@ -528,6 +532,91 @@ class ProtocolTests(unittest.TestCase):
         self.assertIsNone(status['session_model'])
         self.assertIn('session', status['readiness']['summary'])
         self.service.read_quota.assert_not_called()
+
+    def native_review(self, *allow, interactive=True):
+        call = dict(toolCallId='tool', kind='execute', title='Run tests',
+                    rawInput=dict(command='run tests'), rawOutput='private output')
+        steps = [permission(i, call, allow=answer) for i, answer in enumerate(allow, 10)]
+
+        @contextmanager
+        def launch(root, dest, authorized):
+            self.assertTrue(authorized())
+            peer = _start([sys.executable, '-B', 'tests/fixtures/acp_peer.py',
+                           script(steps, self.provider.text)], root)
+            try:
+                yield peer
+            finally:
+                peer.shutdown()
+
+        self.provider.status = personal_status()
+        self.service.launch = launch
+        self.service.turn = run_turn
+        self.init()
+        if not interactive:
+            self.call(2, 'manage', action='enable')
+            self.send(id=self.read()['id'], result=dict(action='accept', content=dict(enable=True)))
+            self.assertEqual(self.result(2)['grant'], 'enabled')
+            self.meta.update(interactive=False)
+        self.call(1)
+        if not interactive:
+            return
+        enrollment = self.read()
+        self.send(id=enrollment['id'], result=dict(action='accept', content=dict(enable=True)))
+        return enrollment['id']
+
+    def test_saved_enrollment_cannot_answer_noninteractive_permission(self):
+        self.native_review(False, interactive=False)
+        self.assertEqual(self.result(1)['state'], 'complete')
+        self.assertEqual(len(self.forms), 1)
+
+    def test_permission_requires_fresh_correlated_form_each_time(self):
+        previous = self.native_review(True, False, False, False, False, True)
+        accept = dict(action='accept', content=dict(allow_once=True))
+        for answer in (accept, dict(action='decline'), dict(action='cancel'),
+                       dict(action='accept', content=dict(allow_once=1)),
+                       dict(action='accept', content=dict(enable=True)), accept):
+            form = self.read()
+            self.assertEqual(form.get('method'), 'elicitation/create', form)
+            params = form['params']
+            self.assertIs(params['requestedSchema']['properties']['allow_once']['default'], False)
+            for detail in ('Antigravity', 'run tests', 'execute'):
+                self.assertIn(detail, params['message'])
+            self.assertNotIn('private output', params['message'])
+            self.assertNotEqual(form['id'], previous)
+            self.send(id=previous, result=accept)
+            self.send(id=form['id'], result=answer)
+            previous = form['id']
+        result = self.result(1)
+        self.assertEqual(result['decision'], 'open')
+        self.assertNotIn('observed_reads', result['metadata'])
+        self.assertNotIn('run tests', json.dumps(result))
+
+    def test_disable_ends_pending_permission_without_form_answer(self):
+        self.native_review(True)
+        form = self.read()
+        self.assertEqual(form.get('method'), 'elicitation/create', form)
+        self.call(2, 'manage', action='disable')
+        results = {msg['id']: msg['result']['structuredContent'] for msg in (self.read(), self.read())}
+        self.assertEqual(results[2]['grant'], 'disabled')
+        self.assertNotEqual(results[1]['state'], 'complete')
+
+    def test_cancel_during_pending_permission_ignores_late_accept(self):
+        self.native_review(True)
+        form = self.read()
+        self.assertEqual(form.get('method'), 'elicitation/create', form)
+        self.send(method='notifications/cancelled', params=dict(requestId=1))
+        self.send(id=form['id'], result=dict(action='accept', content=dict(allow_once=True)))
+        self.assertEqual(self.result(1)['state'], 'pending')
+
+    def test_permission_timeout_cancels_only_that_choice(self):
+        with patch('crossreview.mcp.FORM_TIMEOUT', 0.3):
+            self.native_review(False, True)
+            expired = self.read()
+            self.assertEqual(expired.get('method'), 'elicitation/create', expired)
+            next_form = self.read()
+            self.send(id=expired['id'], result=dict(action='accept', content=dict(allow_once=True)))
+            self.send(id=next_form['id'], result=dict(action='accept', content=dict(allow_once=True)))
+            self.assertEqual(self.result(1)['state'], 'complete')
 
     def test_malformed_enable_reply(self):
         self.init()

@@ -112,6 +112,21 @@ class PersonalTests(unittest.TestCase):
         self.assertEqual(len(self.ask.forms), 1)
         self.assertTrue(self.store.current(grant))
 
+    def test_narrow_personal_opt_in_requires_new_consent_from_linked_checkout(self):
+        linked = link(self.host.primary, self.home / 'linked')
+        (linked / 'file.txt').write_text('linked checkout')
+        host = replace(self.host, primary=linked)
+        with self.store.transaction() as con:
+            con.execute("INSERT INTO decisions VALUES (?, 'antigravity/personal-v1', '', ?, "
+                        "'enabled', NULL, NULL, NULL)", (self.repo.key, 'gemini-4-neon-high'))
+        service = Service(Store(self.store.path), self.provider)
+        self.assertEqual(service.manage(host, 'status', self.fail)['grant'], 'missing')
+        self.assertEqual(service.execute(host, self.job, self.ask, Event()).state, 'complete')
+        self.assertEqual(len(self.ask.forms), 1)
+        self.assertEqual(self.service.manage(self.host, 'status', self.fail)['grant'], 'enabled')
+        self.service.manage(self.host, 'disable', self.fail)
+        self.assertEqual(service.manage(host, 'status', self.fail)['grant'], 'disabled')
+
     def test_prior_decline_requires_manual_approval(self):
         legacy = require_ready(Provider().status)
         self.store.decide(self.store.begin(self.repo.key, legacy, 'old', False), 'decline')

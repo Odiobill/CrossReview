@@ -168,68 +168,31 @@ def run(mode="normal"):
             send(id=900 if mode == "duplicate_id" else True, method="fs/read_text_file",
                  params={"sessionId": "session"})
             receive()
-    if mode == "permission_conflict":
-        send(method="session/update", params={"sessionId": "session", "update": {
-            "sessionUpdate": "tool_call", "toolCallId": "tool", "kind": "write", "rawInput": {"path": "a"}}})
-    if mode == "omitted_locations":
-        send(method="session/update", params={"sessionId": "session", "update": {
-            "sessionUpdate": "tool_call", "toolCallId": "tool", "kind": "read",
-            "rawInput": {"path": "a"}, "locations": [{"path": "/etc/passwd"}]}})
-    if mode in ("duplicate_options", "malformed_options", "permission_conflict", "unknown_path", "missing_call_id", "omitted_locations"):
-        options = [{"kind": "allow_once", "optionId": "allow_once"},
-                   {"kind": "reject_once", "optionId": "reject_once"}]
-        if mode == "duplicate_options":
-            options.append({"kind": "allow_always", "optionId": "allow_once"})
-        if mode == "malformed_options":
-            options.append({"kind": "allow_always"})
-        raw = {"path": "a"}
-        if mode == "unknown_path":
-            raw["otherPaths"] = ["/etc/passwd"]
-        call = {"kind": "read", "toolCallId": "tool", "rawInput": raw}
-        if mode == "missing_call_id":
-            del call["toolCallId"]
-        send(id=99, method="session/request_permission", params={"sessionId": "session",
-             "toolCall": call, "options": options})
-        if mode in ("unknown_path", "omitted_locations"):
-            assert receive()["result"]["outcome"]["optionId"] == "reject_once"
-        else:
-            receive()
-            send(method="session/update", params={"sessionId": "session", "update": {
-                "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "unexpected"}}})
-            result(request, stopReason="end_turn")
-            return
-    requests = [
-        ("read", {"path": "/project/a"}, [{"path": "a"}], "allow_once"),
-        ("read", {"path": "a"}, [], "reject_once"),
-        ("read", {"path": "a", "Path": "/etc/passwd"}, [], "reject_once"),
-        ("write", {"path": "b"}, [], "reject_once"),
-        ("execute", {"path": "b"}, [], "reject_once"),
-        ("read", {"filePath": "b"}, [{"path": "/etc/passwd"}], "reject_once"),
-        ("read", {"file_path": "b", "AbsolutePath": "/project/b"}, [], "allow_once"),
-    ]
-    for i, (kind, raw, locations, decision) in enumerate(requests):
-        params = {
-            "sessionId": "session", "toolCall": {"kind": kind, "toolCallId": "call-" + str(i), "rawInput": raw,
-                                                      "locations": locations},
-            "options": [{"kind": "allow_once", "optionId": "allow_once"},
-                        {"kind": "reject_once", "optionId": "reject_once"}]}
-        if mode == "permission_params":
-            params.update(paid)
-        if mode == "untrusted_content":
-            params["toolCall"]["rawOutput"] = paid
-        send(id=100+i, method="session/request_permission", params=params,
-             **(paid if mode == "permission_envelope" else {}))
-        assert receive()["result"]["outcome"]["optionId"] == decision
+    if phase == "permissions":
+        script = json.loads(case)
+        for step in script["steps"]:
+            send(**step["message"])
+            if "expect" in step:
+                answer = receive()
+                assert answer == dict(jsonrpc="2.0", id=step["message"]["id"],
+                                      result=dict(outcome=step["expect"]))
+        send(method="session/update", params=dict(sessionId="session", update=dict(
+            sessionUpdate="agent_message_chunk", content=dict(type="text", text=script["text"]))))
+        result(request, stopReason="end_turn")
+        return
+    params = {
+        "sessionId": "session", "toolCall": {"kind": "read", "toolCallId": "call", "rawInput": {"path": "a"}},
+        "options": [{"kind": "allow_once", "optionId": "allow_once"},
+                    {"kind": "reject_once", "optionId": "reject_once"}]}
+    if mode == "permission_params":
+        params.update(paid)
+    if mode == "untrusted_content":
+        params["toolCall"]["rawOutput"] = paid
+    send(id=100, method="session/request_permission", params=params,
+         **(paid if mode == "permission_envelope" else {}))
+    assert receive()["result"]["outcome"] == {"outcome": "cancelled"}
     send(id=900, method="fs/read_text_file", params={"sessionId": "session", "path": "a"})
     assert receive()["error"]["code"] == -32601
-    if mode == "conflict":
-        send(method="session/update", params={"sessionId": "session",
-            "update": {"sessionUpdate": "tool_call", "toolCallId": "tool",
-                       "kind": "write", "rawInput": {"path": "a"}}})
-        send(method="session/update", params={"sessionId": "session",
-            "update": {"sessionUpdate": "tool_call_update", "toolCallId": "tool",
-                       "kind": "read"}})
-        return
     if mode != "empty":
         for chunk in ("first ", "second"):
             send(method="session/update", params={

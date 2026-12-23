@@ -8,7 +8,7 @@ import shutil
 from threading import Event, Lock, Thread
 from time import monotonic
 
-from .acp import PersonalProvider, doctor_version
+from .acp import AskPermission, PersonalProvider, doctor_version
 from .contracts import Assignment, Blocked, Host, Json, Outcome, REVIEW_KINDS
 from .isolation import ConfinementCheck, LaunchAuthorization
 from .provider import (CLI_UNAVAILABLE, MODEL, PREVIEW_LIMIT, PROVIDER,
@@ -211,7 +211,8 @@ class Service:
             result['quota'] = self._quota(host, repo, refresh_quota, ask_quota, cancel or Event())
         return result
 
-    def execute(self, host: Host, job: Assignment, ask: Ask, cancel: Event) -> Outcome:
+    def execute(self, host: Host, job: Assignment, ask: Ask, cancel: Event, *,
+                ask_permission: AskPermission | None = None) -> Outcome:
         if host.local_only or host.role == 'child' or (job.kind == 'delegate' and job.origin != 'user'):
             return _result('unavailable', 'restricted_controller')
         if cancel.is_set():
@@ -253,7 +254,7 @@ class Service:
                     return _result('fallback', claim.state, claim.id)
                 return _result('pending', claim.state, claim.id)
             try:
-                return self._dispatch(host, snapshot, package, grant, claim, cancel)
+                return self._dispatch(host, snapshot, package, grant, claim, cancel, ask_permission)
             finally:
                 self.ledger.release(claim)
         except Blocked as error:
@@ -273,7 +274,7 @@ class Service:
         won = claim.owner or self.ledger.take_native(claim)
         return _result('fallback' if won else 'pending', reason, claim.id, unsent=True)
 
-    def _dispatch(self, host, snapshot, package, grant, claim, cancel):
+    def _dispatch(self, host, snapshot, package, grant, claim, cancel, ask_permission):
         job = snapshot.job
         stage = 'reserved'
         metadata = dict(base=snapshot.base, head=snapshot.head, provider=grant.dest.provider,
@@ -318,14 +319,14 @@ class Service:
                 raise Blocked('authorization_withdrawn')
             launch = LaunchAuthorization(authorized, current, record_launch)
             with self.launch(snapshot.repo.root, grant.dest, launch) as process, _watch(process, current):
-                reply = self.turn(process, grant.dest, package, authorized, submitted, heartbeat=current)
+                reply = self.turn(process, grant.dest, package, authorized, submitted, heartbeat=current,
+                                  ask_permission=ask_permission)
             if reply.model != grant.dest.model:
                 raise Blocked('model_mismatch')
             result = assess(job, reply, snapshot.tracked | package.files.keys() | snapshot.before.keys())
             if result.state != 'complete':
                 raise Blocked('invalid_response')
-            accepted = dict(metadata, report_digest=sha256(reply.text.encode()).hexdigest(),
-                            observed_reads=reply.observed_reads)
+            accepted = dict(metadata, report_digest=sha256(reply.text.encode()).hexdigest())
             result = replace(result, receipt_id=claim.id, metadata=accepted)
             if authorized() and self.ledger.finish(claim, result):
                 return result

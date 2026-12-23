@@ -61,4 +61,4 @@ class Provider:
         if self.silent and not self.stop.wait(5):
             raise TimeoutError('secret stderr')
         self.before_return()
-        return Reply(self.text, MODEL, 'end_turn', ())
+        return Reply(self.text, MODEL, 'end_turn')

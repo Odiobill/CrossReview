@@ -84,6 +84,21 @@ class StateTests(unittest.TestCase):
         self.assertIsNone(self.two.begin(self.key, personal, 'third', False))
         self.assertEqual(self.two.status(self.key, personal).decision, 'disabled')
 
+    def test_narrow_personal_refusals_survive_upgrade(self):
+        dest = personal_destination()
+        with self.one.transaction() as con:
+            con.execute("INSERT INTO cancelled VALUES (?, 'antigravity/personal-v1', '', ?, 'first')",
+                        (self.key, dest.model))
+            for repo, decision in (('declined', 'declined'), ('pending', 'awaiting')):
+                con.execute("INSERT INTO decisions VALUES (?, 'antigravity/personal-v1', '', ?, "
+                            "?, NULL, NULL, NULL)", (repo, dest.model, decision))
+        self.assertIsNone(self.two.begin(self.key, dest, 'first', False))
+        self.assertIsNotNone(self.two.begin(self.key, dest, 'second', False))
+        for repo in ('declined', 'pending'):
+            self.assertIsNone(self.two.begin(repo, dest, 'first', False))
+        form = self.two.begin('declined', dest, 'manual', True)
+        self.assertEqual(self.two.decide(form, 'cancel').decision, 'declined')
+
     def test_manual_recovers_abandoned_form(self):
         one, two, key, dest = self.one, self.two, self.key, self.dest
         abandoned = one.begin(key, dest, "a", False)

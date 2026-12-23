@@ -17,9 +17,24 @@ def notification(update, session="session"):
     return dict(jsonrpc="2.0", method="session/update", params=dict(sessionId=session, update=update))
 
 
+ALLOW = dict(kind="allow_once", optionId="once", name="Allow once")
+ALWAYS = dict(kind="allow_always", optionId="always", name="Allow always")
+OPTIONS = [ALWAYS, ALLOW, dict(kind="reject_once", optionId="no", name="Reject once")]
+
+
+def permission(ident, call, *, allow=False, options=OPTIONS, session="session"):
+    outcome = dict(outcome="selected", optionId="once") if allow else dict(outcome="cancelled")
+    return dict(message=dict(id=ident, method="session/request_permission",
+                             params=dict(sessionId=session, options=options, toolCall=call)), expect=outcome)
+
+
+def script(steps, text="done"):
+    return "permissions:" + json.dumps(dict(steps=steps, text=text))
+
+
 class ACPTest(unittest.TestCase):
     def execute(self, mode, authorized=lambda: True, submitted=lambda: True,
-                prompt=b"review", timeout=3, heartbeat=None, account="account"):
+                prompt=b"review", timeout=3, heartbeat=None, account="account", **kwargs):
         peer = subprocess.Popen([sys.executable, "-B", "tests/fixtures/acp_peer.py", mode],
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL)
@@ -27,7 +42,7 @@ class ACPTest(unittest.TestCase):
             process = SimpleNamespace(stdin=peer.stdin, stdout=peer.stdout, root=Path("/project"))
             package = Package(prompt, {"a": b"data", "b": b"other"}, "")
             return run_turn(process, Destination("antigravity", account, "gemini-4-neon-high"),
-                            package, authorized, submitted, timeout, heartbeat=heartbeat)
+                            package, authorized, submitted, timeout, heartbeat=heartbeat, **kwargs)
         finally:
             peer.kill()
             peer.wait(timeout=2)
@@ -37,7 +52,7 @@ class ACPTest(unittest.TestCase):
     def test_personal_session_contract(self):
         for mode in ("normal", "paid_off", "pre:split", "untrusted_content"):
             with self.subTest(mode=mode):
-                self.assertEqual(self.execute(mode, account=None).observed_reads, ("a", "b"))
+                self.assertIn("first second", self.execute(mode, account=None).text)
         before = ("no_server", "bad_server", "other_server", "no_version", "old", "digits",
                   "suffix", "session_server", "session_version", "init_paid", "session_paid",
                   "session_settings", "meta_server", "session_effort", "option_paid", "init_option",
@@ -168,18 +183,17 @@ class ACPTest(unittest.TestCase):
     def test_one_turn(self):
         reply = self.execute("normal")
         self.assertEqual(reply.text, "first second")
-        self.assertEqual(reply.observed_reads, ("a", "b"))
         self.assertEqual(reply.status, "end_turn")
 
-    def test_chunk_heartbeat_and_permission_checks(self):
+    def test_chunk_heartbeat(self):
         full, cheap = [], []
         self.execute("normal", authorized=lambda: not full.append(True),
                      heartbeat=lambda: not cheap.append(True))
-        self.assertEqual(len(full), 10)  # initialization, prompt twice and seven permission requests
+        self.assertGreaterEqual(len(full), 3)
         self.assertGreater(len(cheap), 2)
 
     def test_failures(self):
-        for mode in ("model", "session", "eof", "quota", "malformed", "empty", "cancelled", "conflict"):
+        for mode in ("model", "session", "eof", "quota", "malformed", "empty", "cancelled"):
             with self.subTest(mode=mode), self.assertRaises(Blocked):
                 self.execute(mode)
 
@@ -277,20 +291,99 @@ class ACPTest(unittest.TestCase):
                     self.execute(mode)
                 self.assertEqual(error.exception.code, code)
 
-    def test_permission_conflicts(self):
-        for mode, code in (("duplicate_options", "acp_invalid_permission"),
-                           ("malformed_options", "acp_invalid_permission"),
-                           ("permission_conflict", "acp_conflict")):
-            with self.subTest(mode=mode):
-                with self.assertRaises(Blocked) as error:
-                    self.execute(mode)
-                self.assertEqual(error.exception.code, code)
-        self.assertEqual(self.execute("unknown_path").observed_reads, ("a", "b"))
+    def test_permissions_are_independent_of_package_and_prior_answers(self):
+        forms = []
+        answers = iter(("decline", "accept", "cancel", "accept", "accept"))
 
-    def test_permission_requires_complete_correlated_metadata(self):
-        with self.subTest(mode="missing_call_id"):
-            with self.assertRaises(Blocked) as error:
-                self.execute("missing_call_id")
-            self.assertEqual(error.exception.code, "acp_malformed")
-        with self.subTest(mode="omitted_locations"):
-            self.assertEqual(self.execute("omitted_locations").observed_reads, ("a", "b"))
+        def decide(details, deadline, current):
+            forms.append(details)
+            return next(answers)
+
+        read = dict(toolCallId="read", kind="read", rawInput=dict(path="a"))
+        write = dict(toolCallId="write", kind="edit", rawInput=dict(path="unselected"))
+        run = dict(toolCallId="cmd", kind="execute", title="Run tests", rawInput=dict(command="test"))
+        steps = [permission(10, read), permission(11, read, allow=True), permission(12, read),
+                 permission("external", write, allow=True), permission(14, run, allow=True)]
+        reply = self.execute(script(steps), account=None, ask_permission=decide)
+        self.assertEqual(reply.text, "done")
+        self.assertEqual(len(forms), 5)
+        self.assertIn("unselected", forms[3])
+        self.assertIn("command", forms[4])
+
+    def test_native_tool_progress_can_change_without_a_form(self):
+        call = dict(toolCallId="run", kind="other", rawInput={}, locations=[])
+        updated = dict(call, kind="execute", rawInput=dict(command="run"), locations=[dict(path="a")])
+        steps = [dict(message=notification(dict(call, sessionUpdate="tool_call"))),
+                 dict(message=notification(dict(updated, sessionUpdate="tool_call_update")))]
+        self.assertEqual(self.execute(script(steps), account=None).text, "done")
+        steps.append(permission("one", dict(toolCallId="run"), allow=True))
+        forms = []
+        reply = self.execute(script(steps), account=None,
+                             ask_permission=lambda details, *_: forms.append(details) or "accept")
+        self.assertEqual(reply.text, "done")
+        self.assertIn("command", forms[0])
+        self.assertIn("locations", forms[0])
+
+    def test_permission_with_no_human_or_no_unambiguous_choice_cancels(self):
+        call = dict(toolCallId="read", kind="read", rawInput=dict(path="a"))
+        self.assertEqual(self.execute(script([permission(10, call)]), account=None).text, "done")
+        choices = [[], [ALWAYS], [ALLOW, dict(ALWAYS, optionId="once")],
+                   [ALLOW, dict(ALLOW, optionId="other")], [ALLOW, dict(kind="reject_once")],
+                   [ALLOW, dict(kind="unknown", optionId="x")], [dict(ALLOW, optionId=" ")]]
+        steps = [permission(10+i, call, options=options) for i, options in enumerate(choices)]
+        steps += [permission(50, dict(toolCallId="blank", kind="execute")),
+                  permission(51, dict(call, rawInput=dict(path="x" * 10000)))]
+        reply = self.execute(script(steps), account=None, ask_permission=lambda *_: self.fail("unsafe choice"))
+        self.assertEqual(reply.text, "done")
+
+    def test_blank_malformed_or_stale_permission_details_cannot_elicit(self):
+        for details in (dict(title="   "), dict(title=["bad"]), dict(rawInput="   "),
+                        dict(locations=[{}]), dict(rawInput=True), dict(locations=[dict(path=" ")])):
+            with self.subTest(details=details):
+                call = dict(details, toolCallId="bad", kind="execute")
+                reply = self.execute(script([permission(10, call)]), account=None,
+                                     ask_permission=lambda *_: self.fail("no meaningful details"))
+                self.assertEqual(reply.text, "done")
+        call = dict(toolCallId="same", kind="execute", title="Run tests")
+        steps = [permission(10, call, allow=True), permission(11, dict(toolCallId="same")),
+                 permission(12, call, options=[dict(ALLOW, name=False)])]
+        forms = []
+        reply = self.execute(script(steps), account=None,
+                             ask_permission=lambda details, *_: forms.append(details) or "accept")
+        self.assertEqual(reply.text, "done")
+        self.assertEqual(len(forms), 1)
+
+    def test_completed_native_tool_cannot_supply_a_later_description(self):
+        old = dict(toolCallId="shared", title="Previous", sessionUpdate="tool_call")
+        completed = dict(old, status="completed")
+        steps = [dict(message=notification(old)), dict(message=notification(completed)),
+                 permission(10, dict(toolCallId="shared"))]
+        reply = self.execute(script(steps), account=None, ask_permission=lambda *_: self.fail("stale details"))
+        self.assertEqual(reply.text, "done")
+
+    def test_permission_identifiers_must_match(self):
+        call = dict(toolCallId="read", kind="read", rawInput=dict(path="a"))
+        for steps, code in (([permission(10, call, session="other")], "acp_invalid_session"),
+                            ([permission(10, dict(kind="read"))], "acp_malformed"),
+                            ([permission(10, call)] * 2, "acp_malformed")):
+            with self.subTest(steps=steps), self.assertRaisesRegex(Blocked, code):
+                self.execute(script(steps), account=None)
+
+    def test_late_permission_cannot_authorize(self):
+        call = dict(toolCallId="read", kind="read", rawInput=dict(path="a"))
+        for reason in ("authorization_withdrawn", "acp_timeout"):
+            clock = 0
+            grant = True
+
+            def decide(*_):
+                nonlocal clock, grant
+                if reason == "acp_timeout":
+                    clock = 5
+                else:
+                    grant = False
+                return "accept"
+
+            with self.subTest(reason=reason), patch("crossreview.acp.time.monotonic", lambda: clock):
+                with self.assertRaisesRegex(Blocked, reason):
+                    self.execute(script([permission(10, call, allow=True)]), account=None,
+                                 authorized=lambda: grant, heartbeat=lambda: True, ask_permission=decide)
