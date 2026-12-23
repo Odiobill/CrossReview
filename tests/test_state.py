@@ -1,10 +1,12 @@
 from pathlib import Path
 import tempfile
+from threading import Event
 import unittest
 
 from crossreview.contracts import Blocked
 from crossreview.provider import Destination, personal_destination
 from crossreview.state import Store
+from tests.fakes import cancel_while_reader_blocks
 
 
 class StateTests(unittest.TestCase):
@@ -61,6 +63,14 @@ class StateTests(unittest.TestCase):
         self.assertIsNone(one.begin(key, self.other, "r3", False))
         two.disable(key)
         self.assertFalse(one.current(enabled))
+
+    def test_cancel_while_reader_blocks_consent(self):
+        form = self.one.begin(self.key, self.dest, "a", False)
+        cancel = Event()
+        grant = cancel_while_reader_blocks(self.path, cancel, self.one.decide, form, "accept", cancel)
+        self.assertFalse(self.two.current(grant))
+        self.assertEqual(self.two.status(self.key, self.dest).decision, "missing")
+        self.assertIsNone(self.two.begin(self.key, self.dest, "a", False))
 
     def test_decline_and_cancel(self):
         one, key, dest = self.one, self.key, self.dest

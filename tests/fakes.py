@@ -1,12 +1,39 @@
 """Offline scripted consent and one-turn provider."""
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
 import json
 from pathlib import Path
+import sqlite3
 from threading import Event
+from time import monotonic, sleep
 
 from crossreview.acp import Reply
 from crossreview.contracts import Blocked
 from crossreview.provider import MODEL, PROVIDER, ProviderStatus
+
+
+def cancel_while_reader_blocks(path, cancel, write, *args, **kwargs):
+    """Cancel only once SQLite is waiting for our reader to release its shared lock."""
+    query = "SELECT count(*) FROM sqlite_schema"
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with closing(sqlite3.connect(path)) as reader, closing(sqlite3.connect(path, timeout=0)) as probe:
+            reader.execute("BEGIN")
+            reader.execute(query).fetchone()
+            future = pool.submit(write, *args, **kwargs)
+            deadline = monotonic() + 4
+            # A pending exclusive lock prevents new readers, even before COMMIT.
+            while not future.done() and monotonic() < deadline:
+                try:
+                    probe.execute(query).fetchone()
+                except sqlite3.OperationalError as error:
+                    if error.sqlite_errorcode != sqlite3.SQLITE_BUSY:
+                        raise
+                    cancel.set()
+                    break
+                sleep(0.001)
+            else:
+                raise AssertionError('writer did not wait for reader')
+        return future.result(5)
 
 
 class Decisions:

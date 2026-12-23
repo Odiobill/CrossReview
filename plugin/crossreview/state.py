@@ -111,7 +111,7 @@ class Store:
             raise Blocked("state_unreadable") from exc
 
     @contextmanager
-    def transaction(self):
+    def transaction(self, *, exclusive: bool = False):
         """Hold the write lock across a consent check and a receipt transition."""
         con = None
         try:
@@ -124,7 +124,9 @@ class Store:
                 if sidecar.exists() or sidecar.is_symlink():
                     _private(sidecar)
             con = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True, isolation_level=None)
-            con.execute("BEGIN IMMEDIATE")
+            # With a rollback journal, IMMEDIATE can still wait for readers at
+            # COMMIT. For cancellable decisions, wait before the final check.
+            con.execute("BEGIN EXCLUSIVE" if exclusive else "BEGIN IMMEDIATE")
             yield con
             con.commit()
         except (OSError, sqlite3.Error) as exc:
@@ -296,7 +298,7 @@ class Store:
         if answer not in ("accept", "decline", "cancel"):
             raise Blocked("invalid_consent_answer")
         repo, dest, token = challenge.repo, challenge.dest, challenge.token
-        with self.transaction() as con:
+        with self.transaction(exclusive=cancel is not None and answer != "cancel") as con:
             read = self._status(con, repo, dest)
             read_key = self._key(repo, dest)
             edit_key = self._edit_key(repo, dest, read.generation)

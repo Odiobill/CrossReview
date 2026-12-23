@@ -192,7 +192,7 @@ class Ledger:
                   else ('request', host.request_id) if host.request_id else None)
         identity = _digest(stable) if stable else ''
         destination = _digest(asdict(grant.dest))
-        with self.store.transaction() as con:
+        with self.store.transaction(exclusive=package is None and cancelled is not None) as con:
             con.row_factory = sqlite3.Row
             if self.store.vault_key(con) == grant.repo:
                 raise Blocked("vault_reserved")
@@ -287,7 +287,8 @@ class Ledger:
     def _transition(self, claim, expected, target, route, report_digest=None, *, cancelled=None):
         if not claim.owner or not claim.token:
             return False
-        with self.store.transaction() as con:
+        check_cancel = target in ('complete', 'native') and cancelled is not None
+        with self.store.transaction(exclusive=check_cancel) as con:
             con.row_factory = sqlite3.Row
             row = con.execute(_ROWS + "WHERE id=?", (claim.id,)).fetchone()
             if row is None or row['token'] != claim.token or row['generation'] != claim.generation:
@@ -295,8 +296,7 @@ class Ledger:
             state = self._recover(con, row)
             if state != expected and not (state == 'revoked' and target in ('native', 'interrupted')):
                 return False
-            # BEGIN IMMEDIATE can wait after the caller's final authorization.
-            if target in ('complete', 'native') and cancelled is not None and cancelled():
+            if check_cancel and cancelled():
                 return False
             cursor = con.execute("UPDATE receipts SET state=?, route=?, updated=?, token=?, report_digest=? WHERE id=?",
                                  (target, route, time.time(), claim.token if target == 'submitted' else None,
@@ -317,7 +317,7 @@ class Ledger:
         """Assign fallback once for a matching inactive interrupted receipt."""
         if claim.state not in ('interrupted', 'uncertain'):
             return False
-        with self.store.transaction() as con:
+        with self.store.transaction(exclusive=cancelled is not None) as con:
             if cancelled is not None and cancelled():
                 return False
             cursor = con.execute("UPDATE receipts SET state='native', route='native', updated=? "

@@ -1,5 +1,4 @@
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,7 +14,7 @@ from crossreview.repository import resolve
 from crossreview.service import Service
 from crossreview.state import Store
 from tests.cases import case
-from tests.fakes import Decisions, Provider
+from tests.fakes import Decisions, Provider, cancel_while_reader_blocks
 from tests.repos import link, make_repo, run
 
 
@@ -176,19 +175,11 @@ class ServiceTests(unittest.TestCase):
     def cancel_in_receipt_transaction(self, operation):
         ledger = self.service.ledger
         write = getattr(ledger, operation)
-        transaction = self.store.transaction
-
-        @contextmanager
-        def cancel_after_lock():
-            with transaction() as con:
-                self.cancel.set()
-                yield con
 
         def wrapped(*args, **kwargs):
             if operation == 'advance' and args[2] != 'native':
                 return write(*args, **kwargs)
-            with patch.object(self.store, 'transaction', cancel_after_lock):
-                return write(*args, **kwargs)
+            return cancel_while_reader_blocks(self.store.path, self.cancel, write, *args, **kwargs)
 
         with patch.object(ledger, operation, wrapped):
             result = self.execute()

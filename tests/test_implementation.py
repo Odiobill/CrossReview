@@ -14,7 +14,7 @@ from crossreview.repository import resolve
 from crossreview.service import Service
 from crossreview.state import Store
 from tests.cases import implementation
-from tests.fakes import Decisions, Provider
+from tests.fakes import Decisions, Provider, cancel_while_reader_blocks
 from tests.repos import make_repo, run
 
 
@@ -364,6 +364,24 @@ class ImplementationTests(unittest.TestCase):
         self.assertIsNone(out.decision)
         self.assertNotIn('report', out.details)
         self.assertEqual(out.details['observation']['changed_paths'], ['file.txt'])
+
+    def test_cancel_while_reader_blocks_finish(self):
+        ledger = self.service.ledger
+        finish = ledger.finish
+
+        def blocked_finish(*args, **kwargs):
+            return cancel_while_reader_blocks(self.service.store.path, self.cancel, finish, *args, **kwargs)
+
+        self.provider.after_send = lambda: self.path.write_text('edit')
+        with patch.object(ledger, 'finish', blocked_finish):
+            out = self.execute()
+        self.assertIn('cancelled', out.limitations)
+        self.assertIsNone(out.decision)
+        self.assertNotIn('report', out.details)
+        self.assertNotIn('report_digest', out.metadata)
+        self.cancel.clear()
+        self.assertIn('uncertain', self.execute().limitations)
+        self.assertEqual(self.provider.prompt_count, 1)
 
     def test_cancel_inside_receipt_transaction(self):
         ledger = self.service.ledger
