@@ -106,7 +106,7 @@ class IsolationTests(unittest.TestCase):
             for _ in range(50):
                 try:
                     state = Path(f'/proc/{pid}/stat').read_text().split(') ')[1][0]
-                except FileNotFoundError:
+                except (FileNotFoundError, ProcessLookupError):
                     break
                 if state == 'Z':
                     break
