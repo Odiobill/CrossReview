@@ -89,6 +89,9 @@ def _stamp(repo, name):
 
 
 def _inventory(repo):
+    # Case folding can hide additional names and alter ignore rules on Linux.
+    git(repo.root, 'config', '--type=bool', '--default=false', '--get', 'core.ignoreCase',
+        inventory_limit=INVENTORY_LIMIT)
     git(repo.root, 'config', '--get', 'core.excludesFile', inventory_limit=INVENTORY_LIMIT)
     admin = replace(repo, root=repo.common)
     local = (snapshot._read(admin, 'info/exclude', limit=INVENTORY_LIMIT)

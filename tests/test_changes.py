@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from crossreview import screen, snapshot
+from crossreview import repository, screen, snapshot
 from crossreview.changes import capture, observe, stable
 from crossreview.contracts import Blocked
 from crossreview.repository import resolve
@@ -193,6 +193,44 @@ class ChangesTests(unittest.TestCase):
             before = capture(self.repo, job)
             (self.root / 'new').write_text('ok')
             self.assertTrue(observe(before)['complete'])
+
+    def test_case_insensitive_inventory_can_hide_a_second_file(self):
+        run(self.root, 'config', 'core.ignoreCase', 'yes')
+        (self.root / 'FILE.txt').write_text('extra')
+        with self.assertRaisesRegex(Blocked, 'unsupported_ignore_case'):
+            capture(self.repo, implementation())
+
+    def test_case_setting_change_can_hide_an_ignored_addition(self):
+        (self.root / '.gitignore').write_text('*.LOG\n')
+        run(self.root, 'config', 'core.ignoreCase', 'false')
+        before = capture(self.repo, implementation())
+        run(self.root, 'config', 'core.ignoreCase', 'true')
+        (self.root / 'hidden.log').write_text('extra')
+        result = observe(before)
+        self.assertFalse(result['complete'])
+        self.assertIn('unsupported_ignore_case', result['limitations'])
+
+    @patch.object(repository, 'INVENTORY_TIMEOUT', 0.25)
+    def test_fifo_ignore_file_bounds_capture_and_observation(self):
+        before = capture(self.repo, implementation())
+        (self.root / 'nested').mkdir()
+        for path in (self.root / '.gitignore', self.root / 'nested/.gitignore'):
+            with self.subTest(path=path):
+                os.mkfifo(path)
+                try:
+                    with self.assertRaisesRegex(Blocked, 'incomplete_inventory'):
+                        capture(self.repo, implementation())
+                    result = observe(before)
+                    self.assertFalse(result['complete'])
+                    self.assertIn('incomplete_inventory', result['limitations'])
+                finally:
+                    path.unlink()
+
+    @patch.object(repository, 'INVENTORY_TIMEOUT', 0.25)
+    def test_fifo_ignore_file_bounds_check_ignore(self):
+        os.mkfifo(self.root / '.gitignore')
+        with self.assertRaisesRegex(Blocked, 'incomplete_inventory'):
+            repository.git(self.root, 'check-ignore', '--no-index', '--', './new', inventory_limit=1024)
 
     def test_local_excludes(self):
         before = capture(self.repo, implementation())

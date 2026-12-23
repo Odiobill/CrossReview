@@ -4,9 +4,14 @@ from dataclasses import dataclass
 import hashlib
 import os
 from pathlib import Path
+from selectors import EVENT_READ, PollSelector
 import subprocess
+from time import monotonic
 
 from .contracts import Blocked
+
+
+INVENTORY_TIMEOUT = 10.0
 
 
 @dataclass(frozen=True)
@@ -16,6 +21,32 @@ class Repo:
     key: str
     worktree_id: str
     head: str
+
+
+def _inventory_output(proc, limit):
+    """Bound both output and elapsed time, including Git waiting on an ignore file."""
+    deadline = monotonic() + INVENTORY_TIMEOUT
+    data = bytearray()
+    try:
+        with PollSelector() as selector:
+            selector.register(proc.stdout, EVENT_READ)
+            while True:
+                remaining = deadline - monotonic()
+                if remaining <= 0 or not selector.select(remaining):
+                    raise Blocked('incomplete_inventory')
+                chunk = os.read(proc.stdout.fileno(), min(65536, limit + 1 - len(data)))
+                if not chunk:
+                    break
+                data.extend(chunk)
+                if len(data) > limit:
+                    raise Blocked('snapshot_too_large')
+        return bytes(data), proc.wait(timeout=deadline - monotonic())
+    except subprocess.TimeoutExpired as exc:
+        raise Blocked('incomplete_inventory') from exc
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
 
 
 def git(root: Path, *args: str, inventory_limit: int | None = None) -> bytes:
@@ -47,11 +78,11 @@ def git(root: Path, *args: str, inventory_limit: int | None = None) -> bytes:
             del env['GIT_LITERAL_PATHSPECS']
         with subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
-            data = proc.stdout.read(inventory_limit + 1)
-            if len(data) > inventory_limit:
-                proc.kill()
-                raise Blocked('snapshot_too_large')
-            status = proc.wait()
+            data, status = _inventory_output(proc, inventory_limit)
+            if args[0] == 'config' and args[-1] == 'core.ignoreCase':
+                if status or data != b'false\n':
+                    raise Blocked('unsupported_ignore_case')
+                return data
             if args[0] in ('check-ignore', 'config'):
                 if status == 1 and not data:
                     return b''
