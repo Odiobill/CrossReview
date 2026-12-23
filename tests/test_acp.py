@@ -300,7 +300,7 @@ class ACPTest(unittest.TestCase):
             return next(answers)
 
         read = dict(toolCallId="read", kind="read", rawInput=dict(path="a"))
-        write = dict(toolCallId="write", kind="edit", rawInput=dict(path="unselected"))
+        write = dict(toolCallId="write", kind="edit", rawInput=dict(targets=[None, dict(path="unselected")]))
         run = dict(toolCallId="cmd", kind="execute", title="Run tests", rawInput=dict(command="test"))
         steps = [permission(10, read), permission(11, read, allow=True), permission(12, read),
                  permission("external", write, allow=True), permission(14, run, allow=True)]
@@ -338,7 +338,9 @@ class ACPTest(unittest.TestCase):
 
     def test_blank_malformed_or_stale_permission_details_cannot_elicit(self):
         for details in (dict(title="   "), dict(title=["bad"]), dict(rawInput="   "),
-                        dict(locations=[{}]), dict(rawInput=True), dict(locations=[dict(path=" ")])):
+                        dict(locations=[{}]), dict(rawInput=True), dict(locations=[dict(path=" ")]),
+                        dict(rawInput=[None]), dict(rawInput=dict(args=[None, dict(path=None)])),
+                        dict(rawInput=[dict(command="  ")]), dict(rawInput=dict(args=[{}, []]))):
             with self.subTest(details=details):
                 call = dict(details, toolCallId="bad", kind="execute")
                 reply = self.execute(script([permission(10, call)]), account=None,

@@ -155,6 +155,19 @@ def _nonblank(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+def _has_input_text(raw: object) -> bool:
+    pending = [raw]
+    while pending:
+        value = pending.pop()
+        if _nonblank(value):
+            return True
+        if isinstance(value, dict):
+            pending.extend(value.values())
+        elif isinstance(value, list):
+            pending.extend(value)
+    return False
+
+
 def _permission_details(call: Json) -> str | None:
     title = call.get('title')
     raw = call.get('rawInput')
@@ -163,7 +176,7 @@ def _permission_details(call: Json) -> str | None:
             or not isinstance(locations, list)
             or any(not isinstance(loc, dict) or not _nonblank(loc.get('path')) for loc in locations)):
         return None
-    if not (title or locations or _nonblank(raw) or isinstance(raw, (dict, list)) and raw):
+    if not (title or locations or _has_input_text(raw)):
         return None
     # Keep the entire input visible. Do not elicit on truncated commands.
     details = json.dumps(call, indent=2, allow_nan=False)
