@@ -114,9 +114,10 @@ class Service:
             if choice == 'decline' and 'implementation' not in challenge.scopes:
                 answer = 'decline'
             elif (choice in ('accept', 'decline') and not cancel.is_set()
-                  and resolve(host.primary, repo.worktree_id) == repo
-                  and require_ready(self.inspect()) == challenge.dest):
-                answer = choice
+                  and resolve(host.primary, repo.worktree_id) == repo):
+                destination = require_ready if choice == 'accept' else consent_destination
+                if destination(self.inspect()) == challenge.dest:
+                    answer = choice
         finally:
             grant = self.store.decide(challenge, answer, cancel)
         if choice == 'cancel':

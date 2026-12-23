@@ -239,3 +239,18 @@ class EditConsentTests(unittest.TestCase):
                         replace(pending, assignment='other')):
             self.assertEqual(self.store.decide(changed, 'accept').decision, 'stale')
         self.assertTrue(self.store.current(self.store.decide(pending, 'accept')))
+
+    def test_edit_decline_survives_loss_of_runtime(self):
+        def answer(choice):
+            def respond(form):
+                self.provider.status = personal_status(('missing_runtime',))
+                return choice
+            return respond
+
+        with self.assertRaisesRegex(Blocked, 'provider_not_ready'):
+            self.edit(answer('accept'))
+        self.provider.status = personal_status()
+        self.assertEqual(self.edit(answer('decline'), 'second').decision, 'declined')
+        self.provider.status = personal_status()
+        self.assertEqual(self.edit(self.fail, 'third').decision, 'declined')
+        self.assertEqual(self.store.status(self.repo.key, self.dest).decision, 'missing')
