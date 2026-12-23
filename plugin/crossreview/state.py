@@ -7,6 +7,7 @@ import fcntl
 from pathlib import Path
 import sqlite3
 import stat
+from threading import Event
 from uuid import uuid4
 
 from .contracts import Blocked
@@ -125,6 +126,9 @@ class Store:
 
     @staticmethod
     def _key(repo, dest):
+        # SQLite NULLs neither compare equal nor enforce uniqueness in a composite key.
+        if dest.account_key is None:
+            return repo, f"{dest.provider}/personal-v1", "", dest.model
         return repo, dest.provider, dest.account_key, dest.model
 
     @staticmethod
@@ -137,6 +141,14 @@ class Store:
             "SELECT decision FROM decisions WHERE repo=? AND provider=? AND account=? AND model=?",
             self._key(repo, dest),
         ).fetchone()
+        if row is None and not disabled and dest.account_key is None:
+            # Personal approval spans sign-ins. Honor prior refusals and
+            # pending forms from any account, never legacy permissions.
+            row = con.execute(
+                "SELECT decision FROM decisions WHERE repo=? AND provider=? "
+                "AND decision IN ('declined', 'awaiting') ORDER BY decision='declined' DESC LIMIT 1",
+                (repo, dest.provider),
+            ).fetchone()
         return Grant(repo, dest, row[0] if row else ("disabled" if disabled else "missing"), generation)
 
     def status(self, repo: str, dest: Destination) -> Grant:
@@ -178,12 +190,19 @@ class Store:
                 (*key, assignment),
             ).fetchone():
                 return None
+            if not manual and dest.account_key is None and con.execute(
+                "SELECT 1 FROM cancelled WHERE repo=? AND provider=? AND assignment=?",
+                (repo, dest.provider, assignment),
+            ).fetchone():
+                return None
             previous = grant.decision
             if previous == "awaiting":
-                previous = con.execute(
+                pending = con.execute(
                     "SELECT previous FROM decisions WHERE repo=? AND provider=? AND account=? AND model=?",
                     key,
-                ).fetchone()[0]
+                ).fetchone()
+                # A legacy pending form lives under its own key.
+                previous = pending[0] if pending else "missing"
             token = uuid4().hex
             con.execute(
                 "INSERT OR REPLACE INTO decisions VALUES (?, ?, ?, ?, 'awaiting', ?, ?, ?)",
@@ -191,7 +210,7 @@ class Store:
             )
             return Challenge(repo, dest, assignment, grant.generation, token)
 
-    def decide(self, challenge: Challenge, answer: str) -> Grant:
+    def decide(self, challenge: Challenge, answer: str, cancel: Event | None = None) -> Grant:
         if answer not in ("accept", "decline", "cancel"):
             raise Blocked("invalid_consent_answer")
         repo, dest = challenge.repo, challenge.dest
@@ -205,6 +224,8 @@ class Store:
             if (self.vault_key(con) == repo or grant.generation != challenge.generation or grant.decision != "awaiting"
                     or row is None or row[:2] != (challenge.token, challenge.assignment)):
                 return Grant(repo, dest, "stale", challenge.generation)
+            if cancel is not None and cancel.is_set():
+                answer = "cancel"
             if answer == "cancel":
                 if row[2] == "declined":
                     con.execute(

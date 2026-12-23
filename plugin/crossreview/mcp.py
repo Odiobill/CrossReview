@@ -112,13 +112,16 @@ def _host(meta):
 
 def _enrollment_message(challenge: Challenge) -> str:
     dest = challenge.dest
+    sign_in = ('the current CLI sign-in, even if you switch accounts later'
+               if dest.account_key is None else f'the configured account {json.dumps(dest.account_key)}')
     return f"""Enable CrossReview for this repository?
 
 Project · {json.dumps(challenge.project)} and current worktree {json.dumps(challenge.target)}
-Destination · Google through Antigravity, using the configured account {json.dumps(dest.account_key)} and requested model {dest.model}
+Destination · Google through Antigravity, using {sign_in} and requested model {dest.model}
 Scope · independent reviews and explicitly delegated read-only tasks, including future changes in all linked worktrees on this machine
-Sharing · eligible code, documentation, changes and relevant task material. The reviewer may inspect eligible files beyond the initial selection. Sensitive-data filters can miss secrets.
-Usage · consumes provider plan quota. Paid credit overages disabled.
+Sharing · Google may receive and retain eligible code, documentation, changes and task material, including unchanged files beyond the initial selection. Filters can miss secrets.
+Access · Antigravity uses your existing CLI profile, desktop sign-in bus and network. It may refresh credentials and write history or cache. This access can extend beyond one credential or Google endpoint.
+Usage · consumes plan quota. CrossReview requests paid fallback off, but charges are possible.
 Duration · until revoked with `$crossreview disable`. Previously disclosed material cannot be recalled.
 
 Enable · Decline"""
@@ -137,7 +140,7 @@ def _form(field, message, version):
 def _choice(reply, field):
     if not isinstance(reply, dict):
         return 'invalid_response'
-    if field == 'refresh_quota' and set(reply) - {'action', 'content', '_meta'}:
+    if set(reply) - {'action', 'content', '_meta'} or not isinstance(reply.get('_meta', {}), dict):
         return 'invalid_response'
     action = reply.get('action')
     if action in ('decline', 'cancel'):

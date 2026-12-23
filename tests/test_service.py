@@ -285,6 +285,14 @@ class ServiceTests(unittest.TestCase):
         self.assertNotEqual(self.execute().state, 'complete')
         self.assertEqual(self.provider.prompt_count, 0)
 
+    def test_cancel_during_manual_enable(self):
+        def accept(challenge):
+            self.cancel.set()
+            return 'accept'
+
+        self.service.manage(self.host, 'enable', accept, cancel=self.cancel)
+        self.assertEqual(self.other.manage(self.host, 'status', self.fail)['grant'], 'missing')
+
     def test_cancel_form(self):
         self.ask = Decisions('cancel')
         self.assertEqual(self.execute().state, 'pending')

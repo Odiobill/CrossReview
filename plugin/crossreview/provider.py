@@ -12,6 +12,7 @@ from .quota import _in_repository
 
 PROVIDER = 'antigravity'
 MODEL = 'gemini-4-neon-high'
+PERSONAL_VERSION = '1.6.1'
 
 
 PREVIEW_LIMIT = 'Live Antigravity reviews and delegation are blocked in this preview.'
@@ -46,7 +47,7 @@ def diagnostic_binary(cli: str) -> Path | None:
 @dataclass(frozen=True)
 class Destination:
     provider: str
-    account_key: str
+    account_key: str | None
     model: str
 
 
@@ -58,6 +59,16 @@ class ProviderStatus:
     version: str | None
     credits_protected: bool | None
     reasons: tuple[str, ...]
+    personal: bool = False
+
+
+def personal_destination() -> Destination:
+    return Destination(PROVIDER, None, MODEL)
+
+
+def personal_status(reasons: tuple[str, ...] = ()) -> ProviderStatus:
+    """Describe personal consent eligibility without asserting session evidence."""
+    return ProviderStatus(PROVIDER, None, None, None, None, reasons, personal=True)
 
 
 def settings() -> Json:
@@ -117,23 +128,41 @@ class ProviderNotReady(Blocked):
 
 
 def blockers(status: ProviderStatus) -> tuple[str, ...]:
+    if not isinstance(status.reasons, tuple):
+        return ('provider_not_ready',)
     if status.reasons:
         return status.reasons
-    if (status.provider != PROVIDER or not status.account_key or status.model != MODEL
+    if status.personal is True:
+        if (status.provider != PROVIDER or status.model not in (None, MODEL)
+                or status.version not in (None, PERSONAL_VERSION)
+                or (status.credits_protected is not None and status.credits_protected is not True)):
+            return ('provider_not_ready',)
+        return ()
+    if (status.personal is not False or status.provider != PROVIDER
+            or not isinstance(status.account_key, str) or not status.account_key.strip() or status.model != MODEL
             or status.credits_protected is not True or not status.version):
         return ('provider_not_ready',)
     return ()
 
 
+def consent_destination(status: ProviderStatus) -> Destination:
+    """Identify the grant for lookup even while runtime prerequisites are blocked."""
+    if status.personal:
+        return personal_destination()
+    return Destination(PROVIDER, status.account_key or '', MODEL)
+
+
 def require_ready(status: ProviderStatus) -> Destination:
     if reasons := blockers(status):
         raise ProviderNotReady(reasons)
-    return Destination(status.provider, status.account_key, status.model)
+    return consent_destination(status)
 
 
 def readiness(reasons: tuple[str, ...], version_check: Json | None = None) -> Json:
     if not reasons:
-        return dict(state='ready', summary='Provider checks passed. Assignments still require consent.')
+        return dict(state='ready', summary='Eligible for consent. Assignments require approval and a '
+                                           'separate session check. Paid fallback is requested off, '
+                                           'but billing protection is unverified.')
     parts = [PREVIEW_LIMIT]
     if 'provider_unavailable' in reasons:
         parts.append(CLI_UNAVAILABLE)

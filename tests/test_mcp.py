@@ -499,6 +499,43 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(self.provider.prompt_count, 0)
         self.service.read_quota.assert_not_called()
 
+    def test_personal_consent(self):
+        from crossreview.provider import personal_status
+        self.provider.status = personal_status()
+        self.init()
+        self.call(1, 'manage', action='enable', enable=True)
+        self.assertEqual(self.result(1)['reason'], 'invalid_arguments')
+        self.call(2, 'manage', action='enable')
+        params = self.read()['params']
+        self.assertIs(params['requestedSchema']['properties']['enable']['default'], False)
+        message = params['message']
+        for phrase in ('Google', 'Antigravity', 'requested model gemini-4-neon-high',
+                       'account', 'switch', 'linked worktrees', 'unchanged', 'miss',
+                       'retain', 'charges', 'CLI profile', 'desktop', 'bus', 'network',
+                       'quota', 'read-only', '$crossreview disable', next(iter(self.meta['workspaces']))):
+            self.assertIn(phrase, message)
+        self.assertNotIn('test-account', message)
+        self.assertNotIn('overages disabled', message)
+        self.send(id=self.forms[0]['id'], result=dict(action='accept', content=dict(enable=True)))
+        self.assertEqual(self.result(2)['grant'], 'enabled')
+        self.call(3, 'manage', action='status')
+        status = self.result(3)
+        self.assertEqual(status['grant'], 'enabled')
+        self.assertIsNone(status['account'])
+        self.assertIsNone(status['session_model'])
+        self.assertIn('session', status['readiness']['summary'])
+        self.service.read_quota.assert_not_called()
+
+    def test_malformed_enable_reply(self):
+        self.init()
+        for reply in (dict(action='accept', content=dict(enable=True), extra=True),
+                      dict(action='accept', content=dict(enable=True), _meta=False),
+                      dict(action='accept', content=dict(enable=1)),
+                      dict(action='accept', content=dict(enable=True, refresh_quota=True))):
+            self.call(1, 'manage', action='enable')
+            self.send(id=self.read()['id'], result=reply)
+            self.assertEqual(self.result(1)['grant'], 'missing')
+
     def test_stdio_consent(self):
         self.init()
         self.send(id=1, method='tools/list')

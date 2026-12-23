@@ -12,8 +12,8 @@ from .acp import doctor_version, run_turn
 from .contracts import Assignment, Blocked, Host, Json, Outcome, REVIEW_KINDS
 from .isolation import ConfinementCheck, sandbox
 from .provider import (CLI_UNAVAILABLE, MODEL, PREVIEW_LIMIT, PROVIDER,
-                       Destination, ProviderNotReady, ProviderStatus,
-                       blockers, inspect_provider, readiness, require_ready)
+                       ProviderNotReady, ProviderStatus, blockers,
+                       consent_destination, inspect_provider, readiness, require_ready)
 from .quota import read_quota
 from .receipts import Ledger
 from .repository import registered, resolve
@@ -99,7 +99,8 @@ class Service:
             return self.store.status(repo.key, dest)
         answer = 'cancel'
         try:
-            choice = ask(replace(challenge, project=str(host.primary), target=str(repo.root)))
+            choice = 'cancel' if cancel.is_set() else ask(
+                replace(challenge, project=str(host.primary), target=str(repo.root)))
             if choice == 'decline':
                 answer = 'decline'
             elif (choice == 'accept' and not cancel.is_set()
@@ -107,7 +108,7 @@ class Service:
                   and require_ready(self.inspect()) == dest):
                 answer = 'accept'
         finally:
-            grant = self.store.decide(challenge, answer)
+            grant = self.store.decide(challenge, answer, cancel)
         if choice == 'cancel':
             return replace(grant, decision='cancelled')
         if choice == 'form_unavailable' and grant.decision != 'stale':
@@ -173,16 +174,16 @@ class Service:
             if host.local_only or host.role == 'child':
                 raise Blocked('restricted_controller')
             dest = require_ready(status)
-            self._authorize(host, repo, dest, 'manual', ask, Event(), True)
-        if status.account_key:
-            dest = Destination(PROVIDER, status.account_key, MODEL)
-            decision = self.store.status(repo.key, dest).decision
+            self._authorize(host, repo, dest, 'manual', ask, cancel or Event(), True)
+        if status.personal or status.account_key:
+            decision = self.store.status(repo.key, consent_destination(status)).decision
         else:
             decision = self.store.offline_status(repo.key)
         recent = self.ledger.recent(repo.key)
         result = dict(repository=str(repo.common), worktree=str(repo.root), worktree_id=repo.worktree_id,
                       registered={key: str(path) for key, path in registered(host.primary).items()},
-                      account=status.account_key, destination=PROVIDER, model=MODEL, grant=decision,
+                      account=None if status.personal else status.account_key,
+                      destination=PROVIDER, model=MODEL, grant=decision,
                       reasons=blockers(status), recent=[dict(id=r.id, state=r.state, route=r.route)
                                                        for index, r in enumerate(recent)
                                                        if index < 10 or r.route is None])
@@ -203,7 +204,7 @@ class Service:
             else:
                 result['version_check'] = dict(state='verified' if status.version else 'unavailable')
         if action in ('status', 'doctor'):
-            result.update(mode='personal', session_model=status.model,
+            result.update(mode='personal', session_model=None if status.personal else status.model,
                           readiness=readiness(result['reasons'], result.get('version_check')))
             result['quota'] = self._quota(host, repo, refresh_quota, ask_quota, cancel or Event())
         return result
@@ -224,7 +225,7 @@ class Service:
             try:
                 dest = require_ready(status)
             except ProviderNotReady as error:
-                dest = Destination(PROVIDER, status.account_key or '', MODEL)
+                dest = consent_destination(status)
                 grant = self.store.status(repo.key, dest)
                 return self._unsent(host, snapshot, grant, cancel, error.reasons)
             key = ((job.run, job.gate, job.round) if job.origin == 'workflow'

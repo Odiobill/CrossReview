@@ -3,7 +3,7 @@ import tempfile
 import unittest
 
 from crossreview.contracts import Blocked
-from crossreview.provider import Destination
+from crossreview.provider import Destination, personal_destination
 from crossreview.state import Store
 
 
@@ -71,6 +71,18 @@ class StateTests(unittest.TestCase):
         one.decide(form, "decline")
         self.assertIsNone(one.begin(key, dest, "c", False))
         self.assertTrue(one.current(one.decide(one.begin(key, dest, "manual", True), "accept")))
+
+    def test_personal_upgrade_preserves_legacy_restrictions(self):
+        personal = personal_destination()
+        legacy = Destination(personal.provider, 'old', personal.model)
+        form = self.one.begin(self.key, legacy, 'first', False)
+        self.assertIsNone(self.two.begin(self.key, personal, 'second', False))
+        self.one.decide(form, 'cancel')
+        self.assertIsNone(self.two.begin(self.key, personal, 'first', False))
+        self.assertIsNotNone(self.two.begin(self.key, personal, 'second', False))
+        self.one.disable(self.key)
+        self.assertIsNone(self.two.begin(self.key, personal, 'third', False))
+        self.assertEqual(self.two.status(self.key, personal).decision, 'disabled')
 
     def test_manual_recovers_abandoned_form(self):
         one, two, key, dest = self.one, self.two, self.key, self.dest
