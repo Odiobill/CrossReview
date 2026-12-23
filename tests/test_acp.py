@@ -13,20 +13,37 @@ from crossreview.screen import Package
 
 class ACPTest(unittest.TestCase):
     def execute(self, mode, authorized=lambda: True, submitted=lambda: True,
-                prompt=b"review", timeout=3, heartbeat=None):
+                prompt=b"review", timeout=3, heartbeat=None, account="account"):
         peer = subprocess.Popen([sys.executable, "-B", "tests/fixtures/acp_peer.py", mode],
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL)
         try:
             process = SimpleNamespace(stdin=peer.stdin, stdout=peer.stdout, root=Path("/project"))
             package = Package(prompt, {"a": b"data", "b": b"other"}, "", "", {})
-            return run_turn(process, Destination("antigravity", "account", "gemini-4-neon-high"),
+            return run_turn(process, Destination("antigravity", account, "gemini-4-neon-high"),
                             package, authorized, submitted, timeout, heartbeat=heartbeat)
         finally:
             peer.kill()
             peer.wait(timeout=2)
             peer.stdin.close()
             peer.stdout.close()
+
+    def test_personal_session_contract(self):
+        for mode in ("normal", "paid_off", "pre:split"):
+            with self.subTest(mode=mode):
+                self.assertEqual(self.execute(mode, account=None).observed_reads, ("a", "b"))
+        before = ("no_server", "bad_server", "other_server", "no_version", "old", "digits",
+                  "suffix", "session_server", "session_version", "init_paid", "session_paid",
+                  "session_settings", "meta_server", "session_effort", "option_paid", "init_option",
+                  "model", "mode_unsafe", "pre:effort_wrong")
+        after = ("mode_change", "update:effort_wrong", "update_paid", "update_server",
+                 "update_model", "malformed_model", "update_nested", "update_config", "update_option_paid")
+        for mode in before + after:
+            submitted = []
+            with self.subTest(mode=mode):
+                with self.assertRaises(Blocked):
+                    self.execute(mode, account=None, submitted=lambda: not submitted.append(True))
+                self.assertEqual(submitted, [] if mode in before else [True])
 
     def test_one_turn(self):
         reply = self.execute("normal")

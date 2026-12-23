@@ -1,21 +1,83 @@
 """Private Linux views and bounded lifetime for confined sessions."""
 
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 import threading
 from typing import BinaryIO
 
 from .contracts import Blocked
-from .provider import MODEL, Destination, inspect_provider, installed_header, require_ready, settings
+from .provider import (MODEL, Destination, diagnostic_binary, inspect_provider,
+                       installed_header, require_ready, settings)
+from .quota import _in_repository
 from .screen import Package, materialize
+
+
+_Identity = tuple[int, int, int | None]
+
+
+@dataclass(frozen=True)
+class _PersonalRuntime:
+    """Candidate sources supplied internally. No real sign-in mapping is validated yet."""
+    binary: Path
+    profile: Path
+    bus: Path
+
+    def inspect(self) -> tuple[_Identity, ...]:
+        if not _has_bubblewrap():
+            raise Blocked('bubblewrap_unavailable')
+        cli = shutil.which('agy')
+        if not cli:
+            raise Blocked('provider_unavailable')
+        binary = diagnostic_binary(cli)
+        if (binary is None or binary != self.binary or binary.stat().st_uid not in (0, os.getuid())
+                or binary.stat().st_mode & 0o022):
+            raise Blocked('untrusted_installation')
+        home = Path.home()
+        if (home not in self.profile.parents or home == Path('/')
+                or self.bus.is_relative_to(self.profile) or binary.is_relative_to(self.profile)
+                or self.profile.is_relative_to(self.bus.parent)
+                or not self.bus.is_socket() or self.bus.stat().st_nlink != 1):
+            raise Blocked('unsafe_personal_runtime')
+        for path in (self.profile, self.bus):
+            if (not path.is_absolute() or path.resolve(strict=True) != path
+                    or path.stat().st_uid != os.getuid() or _in_repository(path)):
+                raise Blocked('unsafe_personal_runtime')
+        for directory in (self.profile, self.bus.parent):
+            metadata = directory.stat()
+            if (not directory.is_dir() or metadata.st_uid != os.getuid()
+                    or metadata.st_mode & 0o077):
+                raise Blocked('unsafe_personal_runtime')
+
+        return tuple(_identity(path.stat()) for path in (binary, self.profile, self.bus))
+
+    def check_profile(self) -> None:
+        # Metadata only, at enrollment and launch, never on the heartbeat path.
+        device = self.profile.stat().st_dev
+        pending = [self.profile]
+        while pending:
+            for path in pending.pop().iterdir():
+                entry = path.lstat()
+                if (path.name == '.git' or entry.st_uid != os.getuid()
+                        or entry.st_dev != device):
+                    raise Blocked('unsafe_personal_runtime')
+                if stat.S_ISDIR(entry.st_mode):
+                    pending.append(path)
+                elif not stat.S_ISREG(entry.st_mode) or entry.st_nlink != 1:
+                    raise Blocked('unsafe_personal_runtime')
+
+
+def _identity(info: os.stat_result) -> _Identity:
+    # The CLI may update its profile cache. Only the executable is immutable.
+    return info.st_dev, info.st_ino, info.st_ctime_ns if stat.S_ISREG(info.st_mode) else None
 
 
 @dataclass
@@ -50,7 +112,8 @@ class SessionProcess:
 
 
 def _command(executable: str, root: Path, binary: Path, args: list[str],
-             readonly_mounts: tuple[tuple[Path, str], ...] = ()) -> list[str]:
+             readonly_mounts: tuple[tuple[Path, str], ...] = (), *,
+             personal_fds: tuple[int, ...] = ()) -> list[str]:
     command = [executable, '--unshare-all', '--die-with-parent', '--new-session',
                '--clearenv', '--setenv', 'HOME', '/home/session', '--setenv', 'PATH', '/bin',
                '--setenv', 'TMPDIR', '/tmp', '--setenv', 'LANG', 'C',
@@ -63,8 +126,15 @@ def _command(executable: str, root: Path, binary: Path, args: list[str],
                 command += ['--symlink', os.readlink(path), path]
             else:
                 command += ['--ro-bind', path, path]
-    command += ['--ro-bind', str(binary), '/bin/session',
-                '--ro-bind', str(root / 'project'), '/project',
+    if personal_fds:
+        cli, profile, bus = map(str, personal_fds)
+        command += ['--share-net', '--ro-bind-fd', cli, '/bin/session',
+                    '--bind-fd', profile, '/home/session/profile',
+                    '--ro-bind-fd', bus, '/run/session/bus',
+                    '--setenv', 'DBUS_SESSION_BUS_ADDRESS', 'unix:path=/run/session/bus']
+    else:
+        command += ['--ro-bind', str(binary), '/bin/session']
+    command += ['--ro-bind', str(root / 'project'), '/project',
                 '--ro-bind', str(root / 'settings.json'), '/home/session/settings.json',
                 '--chdir', '/project']
     for source, target in readonly_mounts:
@@ -72,10 +142,10 @@ def _command(executable: str, root: Path, binary: Path, args: list[str],
     return command + ['--', '/bin/session', *args]
 
 
-def _start(command: list[str], root: Path) -> SessionProcess:
+def _start(command: list[str], root: Path, *, pass_fds: tuple[int, ...] = ()) -> SessionProcess:
     try:
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE, start_new_session=True, env={})
+                                   stderr=subprocess.PIPE, start_new_session=True, env={}, pass_fds=pass_fds)
     except OSError as exc:
         raise Blocked('confinement_startup_failed') from exc
 
@@ -107,10 +177,14 @@ def _staging():
 _BWRAP = '/usr/bin/bwrap'
 
 
+def _has_bubblewrap() -> bool:
+    return shutil.which('bwrap') == _BWRAP and installed_header(Path(_BWRAP)).startswith(b'\x7fELF')
+
+
 def confinement_status() -> str:
     """Anonymous diagnostic, with no source, account, network or retained stderr."""
     try:
-        if shutil.which('bwrap') != _BWRAP or not installed_header(Path(_BWRAP)).startswith(b'\x7fELF'):
+        if not _has_bubblewrap():
             return 'bubblewrap_unavailable'
         with _staging() as root:
             (root / 'project').mkdir()
@@ -142,7 +216,8 @@ class ConfinementCheck:
 
 @contextmanager
 def _confined(package: Package, binary: Path, args: list[str], authorized: Callable[[], bool],
-              readonly_mounts: tuple[tuple[Path, str], ...] = (), *, check: ConfinementCheck | None = None):
+              readonly_mounts: tuple[tuple[Path, str], ...] = (), *, check: ConfinementCheck | None = None,
+              personal: _PersonalRuntime | None = None, expected: tuple[_Identity, ...] = ()):
     if check is None:
         check = ConfinementCheck()
     elif type(check) is not ConfinementCheck:
@@ -150,10 +225,29 @@ def _confined(package: Package, binary: Path, args: list[str], authorized: Calla
     check.consume()
     with _staging() as root:
         materialize(package, root / 'project')
-        command = _command(_BWRAP, root, binary, args, readonly_mounts)
-        if not authorized():
-            raise Blocked('authorization_withdrawn')
-        session = _start(command, root)
+        with ExitStack() as stack:
+            fds = []
+            if personal:
+                if root.is_relative_to(personal.profile):
+                    raise Blocked('unsafe_personal_runtime')
+                for source in (binary, personal.profile, personal.bus):
+                    fd = os.open(source, os.O_PATH | os.O_NOFOLLOW)
+                    stack.callback(os.close, fd)
+                    fds.append(fd)
+                if tuple(_identity(os.fstat(fd)) for fd in fds) != expected:
+                    raise Blocked('personal_runtime_changed')
+                personal.check_profile()
+            command = _command(_BWRAP, root, binary, args, readonly_mounts, personal_fds=tuple(fds))
+            if not authorized():
+                raise Blocked('authorization_withdrawn')
+            if personal:
+                # Bind the checked objects, even if a pathname is replaced during startup.
+                if personal.inspect() != expected:
+                    raise Blocked('personal_runtime_changed')
+                personal.check_profile()
+                session = _start(command, root, pass_fds=tuple(fds))
+            else:
+                session = _start(command, root)
         try:
             yield session
         finally:

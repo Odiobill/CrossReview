@@ -24,7 +24,19 @@ def result(request, **value):
 def run(mode="normal"):
     request = receive()
     assert request["method"] == "initialize"
-    result(request, protocolVersion={"protocol_bool": True, "protocol_float": 1.0}.get(mode, 1))
+    info = {"name": "Antigravity ACP Server", "version": "1.6.1"}
+    identity = {
+        "no_server": {}, "bad_server": {"agentInfo": []},
+        "other_server": {"agentInfo": dict(info, name="other")},
+        "no_version": {"agentInfo": {"name": info["name"]}},
+        "old": {"agentInfo": dict(info, version="1.5.30")},
+        "digits": {"agentInfo": dict(info, version="１.6.1")},
+        "suffix": {"agentInfo": dict(info, version="1.6.1-1")},
+        "init_option": {"agentInfo": info, "configOptions": [{"id": "useG1Credits", "currentValue": True}]},
+        "init_paid": {"agentInfo": info, "useG1Credits": True},
+    }.get(mode, {"agentInfo": info})
+    result(request, protocolVersion={"protocol_bool": True, "protocol_float": 1.0}.get(mode, 1),
+           **identity)
     request = receive()
     assert request["method"] == "session/new"
     options = [{"id": "mode", "currentValue": "default"}]
@@ -38,6 +50,16 @@ def run(mode="normal"):
         "mode_options": {"configOptions": options},
         "mode_both": {"configOptions": options, "modes": {"currentModeId": "default"}},
     }.get(mode, {"modes": {"currentModeId": "default"}})
+    metadata.update({
+        "session_effort": {"thought_level": "low"},
+        "meta_server": {"_meta": {"agentInfo": dict(info, name="other")}},
+        "session_server": {"agentInfo": dict(info, name="other")},
+        "session_version": {"agentInfo": dict(info, version="1.6.2")},
+        "session_paid": {"useG1Credits": True},
+        "session_settings": {"settings": {"useG1Credits": True}},
+        "option_paid": {"configOptions": options + [{"id": "useG1Credits", "currentValue": True}]},
+        "paid_off": {"useG1Credits": False},
+    }.get(mode, {}))
     model = {"id": "family", "category": "model", "currentValue": "gemini-4-neon"}
     effort = {"id": "thought_level", "currentValue": "high"}
     selections = {
@@ -61,6 +83,15 @@ def run(mode="normal"):
     request = receive()
     assert request["method"] == "session/prompt"
     updates = {
+        "update_paid": {"sessionUpdate": "settings_update", "useG1Credits": True},
+        "update_server": {"sessionUpdate": "session_info_update", "agentInfo": dict(info, version="1.6.2")},
+        "update_nested": {"sessionUpdate": "session_info_update", "models": {"currentModelId": "wrong"}},
+        "update_config": {"sessionUpdate": "session_info_update",
+                          "configOptions": [{"id": "thought_level", "currentValue": "low"}]},
+        "malformed_model": {"sessionUpdate": "current_model_update"},
+        "update_model": {"sessionUpdate": "current_model_update", "currentModelId": "wrong"},
+        "update_option_paid": {"sessionUpdate": "config_option_update",
+                               "configOptions": options + [{"id": "useG1Credits", "currentValue": True}]},
         "mode_change": {"sessionUpdate": "current_mode_update", "currentModeId": "auto"},
         "mode_config_change": {"sessionUpdate": "config_option_update",
                                "configOptions": [{"id": "mode", "currentValue": "auto"}]},

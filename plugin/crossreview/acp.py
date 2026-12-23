@@ -8,13 +8,15 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import select
+import shutil
 import subprocess
 import time
 
 from . import isolation
 from .contracts import Blocked, Json
 from .isolation import SessionProcess
-from .provider import Destination, diagnostic_binary
+from .provider import (MODEL, PERSONAL_VERSION, Destination, ProviderStatus, diagnostic_binary,
+                       personal_destination, personal_status, require_ready)
 from .screen import Package, _hash, _json
 
 MAX_FRAME = 40 * 1024 * 1024
@@ -197,8 +199,38 @@ def _require_protocol_version(result: Json) -> None:
         raise Blocked('acp_protocol_version')
 
 
+def _agent_version(result: Json) -> str:
+    info = result.get('agentInfo')
+    if not isinstance(info, dict) or info.get('name') != 'Antigravity ACP Server':
+        raise Blocked('agent_identity_unverified')
+    version = info.get('version')
+    if not isinstance(version, str) or not re.fullmatch(r'\d{1,5}\.\d{1,5}\.\d{1,5}(?:-\d{1,5})?', version, re.ASCII):
+        raise Blocked('version_unverified')
+    return version
+
+
+def _personal_evidence(result: Json, *, initialize: bool = False) -> None:
+    if initialize and 'agentInfo' not in result:
+        raise Blocked('agent_identity_unverified')
+    # Absence is unknown. A request to disable fallback is never billing evidence.
+    for source in (result, result.get('settings'), result.get('_meta'), result.get('models'), result.get('modes')):
+        if not isinstance(source, dict):
+            continue
+        if 'agentInfo' in source and _agent_version(source) != PERSONAL_VERSION:
+            raise Blocked('unsupported_version')
+        if 'useG1Credits' in source and source['useG1Credits'] is not False:
+            raise Blocked('credit_overages_enabled')
+        if source.get('currentModelId', MODEL) != MODEL or source.get('thought_level', 'high') != 'high':
+            raise Blocked('acp_model_mismatch')
+        if source.get('currentModeId', 'default') != 'default':
+            raise Blocked('acp_mode_mismatch')
+        if 'configOptions' in source:
+            _config_selection(source['configOptions'], MODEL)
+
+
 @contextmanager
-def _anonymous(binary: Path, timeout_s: float, check: isolation.ConfinementCheck | None = None):
+def _anonymous(binary: Path, timeout_s: float, check: isolation.ConfinementCheck | None = None,
+               *, personal: bool = False):
     """Initialize an empty, offline ACP view shared with operator preflight."""
     deadline = time.monotonic() + min(timeout_s, 10)
     manifest, diff, prompt = {'files': {}, 'excluded': {}}, _hash(b''), b''
@@ -210,12 +242,9 @@ def _anonymous(binary: Path, timeout_s: float, check: isolation.ConfinementCheck
                         'clientCapabilities': {}}})
         result = _result(transport.receive(), 1)
         _require_protocol_version(result)
-        info = result.get('agentInfo')
-        if not isinstance(info, dict) or info.get('name') != 'Antigravity ACP Server':
-            raise Blocked('agent_identity_unverified')
-        version = info.get('version')
-        if not isinstance(version, str) or not re.fullmatch(r'\d{1,5}\.\d{1,5}\.\d{1,5}(?:-\d{1,5})?', version, re.ASCII):
-            raise Blocked('version_unverified')
+        version = _agent_version(result)
+        if personal:
+            _personal_evidence(result)
         transport.remaining()
         yield transport, child.root, version
 
@@ -251,6 +280,8 @@ def _config_selection(options: object, model: str) -> set[str]:
         category = option.get('category')
         if 'category' in option and not isinstance(category, str):
             raise Blocked('acp_model_mismatch')
+        if 'useG1Credits' in (option_id, category) and option.get('currentValue') is not False:
+            raise Blocked('credit_overages_enabled')
         roles = {key for key in (option_id, category) if key in values}
         if len(roles) > 1:
             raise Blocked('acp_model_mismatch')
@@ -287,10 +318,18 @@ def run_turn(process: SessionProcess, destination: Destination, package: Package
     _authorization(authorized)
     transport.send({'id': 1, 'method': 'initialize', 'params': {'protocolVersion': 1,
                     'clientCapabilities': {}}})
-    _require_protocol_version(_result(transport.receive(), 1))
+    initialized = _result(transport.receive(), 1)
+    _require_protocol_version(initialized)
+    personal = destination.account_key is None
+    if personal:
+        if destination != personal_destination():
+            raise Blocked('provider_not_ready')
+        _personal_evidence(initialized, initialize=True)
     transport.send({'id': 2, 'method': 'session/new', 'params': {'cwd': str(process.root),
                                                                 'mcpServers': []}})
     session = _result(transport.receive(), 2)
+    if personal:
+        _personal_evidence(session)
     session_id = session.get('sessionId')
     models = session.get('models')
     if not isinstance(session_id, str) or not session_id:
@@ -319,7 +358,10 @@ def run_turn(process: SessionProcess, destination: Destination, package: Package
         _authorization(heartbeat or authorized)
         method = message.get('method')
         if method is None:
-            if _result(message, 3).get('stopReason') != 'end_turn' or not ''.join(chunks).strip():
+            result = _result(message, 3)
+            if personal:
+                _personal_evidence(result)
+            if result.get('stopReason') != 'end_turn' or not ''.join(chunks).strip():
                 raise Blocked('acp_incomplete')
             return Reply(''.join(chunks), session_model, 'end_turn', tuple(reads))
         params = message.get('params')
@@ -340,8 +382,13 @@ def run_turn(process: SessionProcess, destination: Destination, package: Package
         if method != 'session/update' or not isinstance(params.get('update'), dict):
             raise Blocked('acp_malformed')
         update = params['update']
+        if personal:
+            _personal_evidence(update)
         kind = update.get('sessionUpdate')
-        if kind == 'current_mode_update':
+        if personal and kind == 'current_model_update':
+            if update.get('currentModelId') != MODEL:
+                raise Blocked('acp_model_mismatch')
+        elif kind == 'current_mode_update':
             if update.get('currentModeId') != 'default':
                 raise Blocked('acp_mode_mismatch')
         elif kind == 'config_option_update':
@@ -362,3 +409,51 @@ def run_turn(process: SessionProcess, destination: Destination, package: Package
             chunks.append(chunk)
         elif kind in ('tool_call', 'tool_call_update'):
             _merge_call(calls, update)
+
+
+class PersonalProvider:
+    """Closed until a signed-in trial validates an installation and sign-in mapping."""
+
+    run_turn = staticmethod(run_turn)
+
+    def __init__(self, candidate: isolation._PersonalRuntime | None = None):
+        self._candidate = candidate
+        if candidate is not None:
+            try:
+                self._expected = candidate.inspect()
+                candidate.check_profile()
+            except Blocked as error:
+                self._blocked = error.code
+            except (OSError, RuntimeError, ValueError):
+                self._blocked = 'unsafe_personal_runtime'
+            else:
+                self._blocked = None
+
+    def inspect_provider(self) -> ProviderStatus:
+        if self._candidate is None:
+            if not shutil.which('agy'):
+                return personal_status(('provider_unavailable',))
+            return personal_status(('personal_runtime_unvalidated', 'version_unverified',
+                                    'provider_sign_in_isolation_unverified'))
+        if self._blocked:
+            return personal_status((self._blocked,))
+        try:
+            if self._expected != self._candidate.inspect():
+                return personal_status(('personal_runtime_changed',))
+        except Blocked as error:
+            return personal_status((error.code,))
+        except (OSError, RuntimeError, ValueError):
+            return personal_status(('unsafe_personal_runtime',))
+        return personal_status()
+
+    @contextmanager
+    def sandbox(self, package: Package, destination: Destination, authorized: Callable[[], bool]):
+        if require_ready(self.inspect_provider()) != destination or self._candidate is None:
+            raise Blocked('provider_not_ready')
+        binary = self._candidate.binary
+        with _anonymous(binary, 2, personal=True):
+            pass
+        require_ready(self.inspect_provider())
+        with isolation._confined(package, binary, isolation._provider_arguments(), authorized,
+                                 personal=self._candidate, expected=self._expected) as process:
+            yield process
