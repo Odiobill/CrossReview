@@ -24,9 +24,9 @@ class PluginTests(unittest.TestCase):
             source_version = json.loads(source.read_text())['version']
             self.assertEqual(manifest['name'], 'crossreview')
             self.assertEqual(manifest['version'], source_version)
-            self.assertEqual(manifest['version'], '0.1.5')
+            self.assertEqual(manifest['version'], '0.1.6')
             self.assertIn('personal', manifest['description'].lower())
-            self.assertIn('blocked', manifest['interface']['longDescription'].lower())
+            self.assertIn('consent', manifest['interface']['longDescription'].lower())
             self.assertRegex(source_version, r'\A(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}\Z')
             ui = manifest['interface']
             self.assertEqual(ui['displayName'], 'CrossReview')
@@ -59,10 +59,10 @@ class PluginTests(unittest.TestCase):
         stage = build(Path(self.enterContext(tempfile.TemporaryDirectory())) / 'plugin')
         manifest = json.loads((stage / '.codex-plugin/plugin.json').read_text())
         readme = (Path(__file__).resolve().parents[1] / 'README.md').read_text()
-        self.assertIn('Local developer preview · ' + manifest['version'], readme)
+        self.assertIn('Local personal release candidate · ' + manifest['version'], readme)
         for document in (manifest['description'], manifest['interface']['longDescription'],
                          (stage / 'skills/crossreview/SKILL.md').read_text(), readme):
-            for term in ('enrollment', 'blocked', 'synthetic review'):
+            for term in ('consent', 'repository', 'default'):
                 self.assertIn(term, document.lower())
 
     def test_vault_guidance(self):

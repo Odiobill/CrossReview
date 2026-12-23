@@ -1,7 +1,7 @@
 {
   "name": "crossreview",
-  "version": "0.1.5",
-  "description": "Personal mode for one developer on a trusted machine. Check local readiness and use an optional Markdown vault. Enrollment, live Antigravity reviews and delegation are blocked. A synthetic review still needs separate authorization.",
+  "version": "0.1.6",
+  "description": "Personal Antigravity reviews and read-only delegation default off. Give repository consent in Codex or keep work local. Includes a Git-backed Markdown vault.",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
   "author": {
@@ -10,7 +10,7 @@
   "interface": {
     "displayName": "CrossReview",
     "shortDescription": "Code review and project memory",
-    "longDescription": "Independent perspectives. Shared knowledge. Use personal mode on one trusted machine to check your setup and recall decisions from a Git-backed Markdown vault. Status is passive. Doctor can check the CLI version offline. Native access would use your existing CLI profile, worktree and permissions. Enrollment, live Antigravity reviews and delegation are blocked. A synthetic review still needs separate authorization. Eligible review requests can route to one independent local review. Requires Linux, Python 3.11+ and Git. Bubblewrap is optional for the anonymous version check.",
+    "longDescription": "Independent perspectives. Shared knowledge. Request an Antigravity review or delegate an investigation from Codex. Personal mode defaults off per local repository. Consent covers linked worktrees and the CLI’s current sign-in, full worktree and native permissions until disabled. Google may retain data and charges are possible. Recall project decisions from the optional Markdown vault. Requires Linux, Python 3.11+ and Git.",
     "developerName": "CrossReview",
     "category": "Developer Tools",
     "capabilities": [

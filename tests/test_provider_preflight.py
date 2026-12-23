@@ -67,15 +67,16 @@ class PreflightTests(unittest.TestCase):
                                                 side_effect=lambda *args, **kwargs: peer(mode)) as launch:
                 result = preflight(Path(sys.executable), timeout_s=0.25)
                 self.assertEqual(result['anonymous_handshake'], 'passed' if mode == 'good' else 'failed')
-                self.assertTrue(result['release_blocked'])
+                self.assertEqual(result['scope'], 'anonymous_diagnostic')
+                self.assertNotIn('release_blocked', result)
                 self.assertNotIn('SECRET', json.dumps(result))
                 self.assertEqual(launch.call_args.args[0], Path(sys.executable).resolve())
                 if mode == 'good':
                     self.assertEqual(result['cli_version'], '1.5.30')
-                    self.assertNotIn('isolated_sign_in', result['unresolved'])
-                    self.assertTrue({'signed_in_native_review', 'session_configuration',
+                    self.assertNotIn('isolated_sign_in', result['unchecked'])
+                    self.assertTrue({'session_configuration',
                                      'tool_permissions', 'runtime_model', 'effective_credit_policy'}
-                                    <= set(result['unresolved']))
+                                    <= set(result['unchecked']))
 
     def test_teardown_timeout_sanitized(self):
         @contextmanager
@@ -88,7 +89,7 @@ class PreflightTests(unittest.TestCase):
             result = preflight(Path(sys.executable))
         self.assertEqual(result['anonymous_handshake'], 'failed')
         self.assertEqual(result['reason'], 'preflight_failed')
-        self.assertTrue(result['release_blocked'])
+        self.assertEqual(result['scope'], 'anonymous_diagnostic')
         self.assertNotIn('SECRET', json.dumps(result))
 
     def test_missing_prerequisites(self):

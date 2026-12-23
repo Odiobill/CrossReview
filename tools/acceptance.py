@@ -246,8 +246,8 @@ def scenario(home, mode):
 
 
 @contextmanager
-def vault_client(home, stage, calls):
-    env = dict(HOME=str(home), PATH=f"{home / 'bin'}:/usr/bin:/bin",
+def vault_client(home, stage, calls, *, form=None):
+    env = dict(HOME=str(home), PATH=f"{home / '.local/bin'}:{home / 'bin'}:/usr/bin:/bin",
                GIT_CONFIG_NOSYSTEM='1', LANG='C.UTF-8')
     with subprocess.Popen([sys.executable, '-ISB', str(stage / 'launch.py')],
                           cwd=stage, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -261,15 +261,20 @@ def vault_client(home, stage, calls):
             ident = next(request_ids)
             send(id=ident, method=method, params=params)
             deadline = time.monotonic() + 10
-            frame = bytearray()
-            while not frame.endswith(b'\n'):
-                remaining = deadline - time.monotonic()
-                require(remaining > 0 and select.select([server.stdout], [], [], remaining)[0],
-                        'vault MCP timeout')
-                chunk = os.read(server.stdout.fileno(), 65536)
-                require(chunk and len(frame) + len(chunk) <= 1024 * 1024, 'vault MCP frame')
-                frame.extend(chunk)
-            reply = json.loads(frame)
+            while True:
+                frame = bytearray()
+                while not frame.endswith(b'\n'):
+                    remaining = deadline - time.monotonic()
+                    require(remaining > 0 and select.select([server.stdout], [], [], remaining)[0],
+                            'vault MCP timeout')
+                    chunk = os.read(server.stdout.fileno(), 65536)
+                    require(chunk and len(frame) + len(chunk) <= 1024 * 1024, 'vault MCP frame')
+                    frame.extend(chunk)
+                reply = json.loads(frame)
+                if reply.get('method') != 'elicitation/create':
+                    break
+                require(form is not None, 'unexpected MCP form')
+                send(id=reply['id'], result=form(reply['params']))
             require(type(reply.get('id')) is int and reply['id'] == ident and 'result' in reply, reply)
             return reply['result']
 
@@ -279,7 +284,7 @@ def vault_client(home, stage, calls):
                            _meta={'x-codex-turn-metadata': {'workspaces': {str(home / 'repo'): {}}}})['structuredContent']
 
         try:
-            request('initialize', protocolVersion='2025-11-25', capabilities={})
+            request('initialize', protocolVersion='2025-11-25', capabilities={'elicitation': {'form': {}}} if form else {})
             send(method='notifications/initialized')
             require({tool['name'] for tool in request('tools/list')['tools']} ==
                     {'review', 'delegate', 'manage', 'vault'}, 'vault discovery')

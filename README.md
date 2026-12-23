@@ -10,19 +10,19 @@
 
 CrossReview is a Linux plugin for Codex. Keep procedures, project decisions and preferences in a Git-backed Markdown vault, then recall them from a fresh session. The files are ordinary Markdown that you can edit in Obsidian or your favorite editor.
 
-> **Local developer preview · 0.1.5**
-> CrossReview runs in personal mode for one developer on a trusted machine. It has no mode switch. Try a disposable project and synthetic notes. Local diagnostics and the optional vault work without Antigravity. Enrollment, live Antigravity reviews and read-only delegation are **blocked**. The internal candidate completed a [signed-in synthetic review](docs/validation/2026-12-23-native-verdict-validation.md) and a [delegated investigation](docs/validation/2026-12-23-native-delegation.md) that required reading two files. See [Provider status](#provider-status).
+> **Local personal release candidate · 0.1.6**
+> Request an independent Antigravity review or delegate a read-only investigation. External use defaults off for each local repository. Diagnostics and the optional vault work locally. Stock Codex Desktop and CLI live validation of this build is pending.
 
 ## Install in Codex
 
-To try this unpublished preview from a local checkout, you need Linux, Python 3.11 or newer, Git and a Codex client with plugin marketplace support. Bubblewrap (`bwrap`) is optional for doctor’s anonymous version check. No Python packages or changes to Superpowers are required.
+To try this unpublished release candidate from a local checkout, you need Linux, Python 3.11 or newer, Git and a Codex client with plugin marketplace support. Bubblewrap (`bwrap`) is optional for doctor’s anonymous version check. No Python packages or changes to Superpowers are required.
 
 ```sh
 codex plugin marketplace add /absolute/path/to/CrossReview
 codex plugin add crossreview@crossreview
 ```
 
-Open a new Codex session in a disposable Git project with at least one commit and ask for `$crossreview doctor`. A missing provider or blocked provider checks are expected in this preview. Install only one copy of CrossReview per profile.
+Open a new Codex session in a disposable Git project with at least one commit and ask for `$crossreview doctor`. For external assignments, install the native Linux Antigravity CLI (agy 1.6.1), use its normal desktop sign-in, and make its trusted executable available on PATH. CrossReview recognizes the packaged `/usr/bin/agy` shim with `/usr/lib/antigravity-cli/agy`, or a native executable at a supported path such as `~/.local/bin/agy` or `/usr/local/bin/agy`. Install only one copy of CrossReview per profile.
 
 ## Try project memory
 
@@ -63,11 +63,11 @@ Notes use a limited OKF 0.3 Markdown profile. Complex YAML can leave a note uncl
 
 ## Provider status
 
-This preview has no switch for live assignments. Even an enabled grant leaves assignments blocked. Installing the CLI, signing in again or refreshing quota cannot enable them. You can still run local diagnostics, use the optional vault and request an independent local review.
+In stock Codex, ask for `$crossreview status` in your project. When eligible, ask for `$crossreview enable` or request an independent review. Read the human form, select the default-off enable option and submit it to grant consent. If Codex cannot show the form, it cannot create a new grant. Existing grants remain effective until revoked.
 
 | Request | What happens |
 | --- | --- |
-| `$crossreview enable` | Reports the blockers without opening an enrollment form. |
+| `$crossreview enable` | Requests consent for native access to this repository and its linked worktrees. |
 | `$crossreview disable` | Revokes grants across the repository and all linked worktrees, even while signed out. |
 | `$crossreview status` | Shows the repository, worktrees, grant, requested model and readiness. It checks for `agy` without starting it. |
 | `$crossreview doctor` | Reports `diagnostic_isolation` for the optional version check. When possible, it starts an anonymous, sandboxed CLI offline for a bounded version check with no project prompt. |
@@ -80,28 +80,28 @@ Doctor assumes the installed executables stay in place between validation and la
 | Code | Meaning |
 | --- | --- |
 | `provider_unavailable` | CrossReview could not find the CLI. Local features still work. |
-| `personal_runtime_unvalidated` | The internal candidate passed one synthetic review and one delegated investigation. The public provider remains gated pending a separate release decision. |
-| `version_unverified` | This call did not establish the CLI version. Status always skips the check. Doctor removes this reason only on success. |
+| `untrusted_installation` | Check the agy path, owner and write permissions. Use the supported native installation. |
+| `unsupported_version` | Doctor found a different CLI version. Use agy 1.6.1. Each assignment checks the live ACP session before sending a prompt. |
 
-Doctor reports `version_check.state` as `verified`, `unavailable` for a missing CLI or sandbox, `unsupported` for an unrecognized installation, or `failed` when the check fails. For example, a timeout leaves the version unknown. Even a verified version leaves live assignments blocked.
+Doctor reports `version_check.state` as `verified`, `unavailable` for a missing CLI or sandbox, `unsupported` for an unrecognized installation, or `failed` when the check fails. For example, a timeout leaves the version unknown. Consent and per-session checks still apply.
 
 ### Personal approval and its limits
 
-Native access requires a fresh, default-off Codex form for this repository and its linked worktrees. The new `personal-v2` grant covers independent reviews and explicitly requested read-only delegation to Google through Antigravity until disabled. Previous grants cannot authorize this scope. Separate clones and model changes require fresh consent.
+Native access requires a fresh, default-off Codex form for this repository and its linked worktrees. The new `personal-v3` grant covers independent reviews and explicitly requested read-only delegation to Google through Antigravity until disabled. Previous grants cannot authorize this scope. Separate clones and model changes require fresh consent.
 
-The internal candidate opens the selected worktree using the existing CLI profile, desktop sign-in, project instructions, hooks and permissions. It can read unchanged, untracked and ignored files, run commands, modify files and contact other services. Read-only describes the requested work. Treat data accessible to the CLI as potentially shared with Google from launch. Filters can miss secrets, Google may retain data and disabling cannot recall it. CrossReview excludes the vault repository from assignments. Native access still follows the CLI’s filesystem permissions.
+Antigravity opens the selected worktree using the existing CLI profile, desktop sign-in, project instructions, hooks and permissions. It can read unchanged, untracked and ignored files, run commands, modify files and contact other services. Read-only describes the requested work. Treat data accessible to the CLI as potentially shared with Google from launch. Filters can miss secrets, Google may retain data and disabling cannot recall it. CrossReview excludes the vault repository from assignments. Native access still follows the CLI’s filesystem permissions.
 
 Already permitted actions can run without a prompt. When Antigravity requests permission, Codex shows its complete action details and offers **Allow once** if exactly one such option exists. Missing or ambiguous options, insufficient details, or details exceeding 4,096 formatted characters preclude approval. Declining, cancelling, or an unavailable form grants nothing. The form times out after 90 seconds or at the earlier assignment deadline.
 
-The CLI uses the current sign-in, including after an account switch. CrossReview requests model `gemini-4-neon-high` and paid fallback off (`useG1Credits: false`). Assignments consume quota and charges are possible. Status, doctor and quota readings do not verify the account, session model or billing policy.
+The CLI uses the current sign-in, including after an account switch. CrossReview requests model `gemini-4-neon-high` and paid fallback off (`useG1Credits: false`). This setting expresses the request only. Assignments consume quota and charges are possible. Status, doctor and quota readings do not verify the account, session model or billing policy.
 
 ### Request a second opinion
 
-Ask “Review my working changes independently.” If `review` returns `fallback` with `route=native`, Codex may arrange **one independent local review** of those changes. The route itself completes no review. A repeat marked `pending` authorizes no extra review. Ask “Review these changes only through Antigravity” for an external-only review or “Delegate a read-only investigation to Antigravity” for `delegate`. Both are unavailable in this preview and have no local fallback.
+Ask “Review my working changes independently.” If `review` returns `fallback` with `route=native`, Codex may arrange **one independent local review** of those changes. The route itself completes no review. A repeat marked `pending` authorizes no extra review. Ask “Review these changes only through Antigravity” for an external-only review or “Delegate a read-only investigation to Antigravity” for `delegate`. These requests require an external result. If your client omits stable request IDs, identical requests may remain pending. Report that state and avoid automatic retries.
 
 ## Privacy and removal
 
-CrossReview assumes one developer on a trusted machine. The active Codex model can see notes retrieved from the vault. The vault is excluded from external assignments. Keep credentials, private code and sensitive notes out of preview fixtures. Do not post private logs, vault contents or credentials in GitHub issues.
+CrossReview assumes one developer on a trusted machine. The active Codex model can see notes retrieved from the vault. The vault is excluded from external assignments. Keep credentials, private code and sensitive notes out of test fixtures. Do not post private logs, vault contents or credentials in GitHub issues.
 
 Use `$crossreview vault disconnect` if connected. Use `$crossreview disable` in any previously enabled source repository to revoke its grants before removing the plugin.
 
@@ -114,7 +114,7 @@ Removing the plugin leaves local state in `~/.local/state/crossreview/` and pres
 
 ## Develop and test
 
-The [plugin directory](plugin/) contains the complete installable source. The [marketplace catalog](.agents/plugins/marketplace.json) points directly to it. Run the tests from the repository root with unprivileged user namespaces available for Bubblewrap.
+The [plugin directory](plugin/) contains the complete installable source. The [marketplace catalog](.agents/plugins/marketplace.json) points directly to it. Run the tests from the repository root with a C compiler (`cc`) for the synthetic ELF test and unprivileged user namespaces available for Bubblewrap.
 
 ```sh
 PYTHONPATH=plugin python3 -B -m unittest discover -s tests -q
@@ -124,13 +124,13 @@ python3 -B tools/acceptance.py digest
 
 The acceptance suite uses synthetic repositories and a simulated provider. A passing run does not establish live provider or Desktop UI readiness. For a separate local marketplace build, run `python3 -B tools/build_plugin.py --marketplace-out dist/local` with a fresh destination. The generated developer marketplace uses the name `crossreview-local`.
 
-### Before enabling live assignments
+### Native validation
 
 Run the native launch tests inside a network-disabled namespace. The offline suite uses synthetic ACP peers to check server version `1.6.1`, default mode, the requested model, usage updates and one-time permissions. The native candidate uses the selected checkout as both process and session working directory. Working-change selection compares Git index metadata and hashes raw candidate files when needed. Unrecognized index layouts or unmerged entries stop with `unsupported_index`. Submodule checks compare the recorded commit and checked-out HEAD. A changed gitlink or HEAD is unsupported, and edits inside a submodule at the same HEAD are outside the parent review. Untracked prompt inputs require explicit selection. Screening applies to selected material and cannot restrict what the CLI accesses.
 
 The [empty signed-in session](docs/validation/2026-12-23-empty-acp-session.md) used a disposable profile. The [subsequent synthetic review attempt](docs/validation/2026-12-23-synthetic-review.md) stopped after a usage notification, before sending a prompt. It produced no verdict and exhausted its authorization. The [native synthetic review](docs/validation/2026-12-23-native-synthetic-review.md) then completed one turn and found the intended shipping regression. At the time, CrossReview rejected the finding’s one-element evidence array. The updated rubric asks for a path string, and offline validation now accepts either that string or a one-element array containing the same exact path. A [signed-in repeat](docs/validation/2026-12-23-native-verdict-validation.md) returned the exact string and CrossReview accepted one major finding.
 
-In a [signed-in delegation](docs/validation/2026-12-23-native-delegation.md), Antigravity read two synthetic files and returned both random labels omitted from the prompt. CrossReview accepted the diagnosis and both source paths. Neither read triggered a permission request, so interactive permissions remain untested with the signed-in provider. Further live trials require fresh authorization. Public activation requires a separate release decision.
+In a [signed-in delegation](docs/validation/2026-12-23-native-delegation.md), Antigravity read two synthetic files and returned both random labels omitted from the prompt. CrossReview accepted the diagnosis and both source paths. Neither read triggered a permission request, so interactive permissions remain untested with the signed-in provider. Further live trials require fresh authorization. The operator preflight checks an anonymous ACP handshake only. Stock Desktop and CLI evidence for the packaged build is still required.
 
 ## License
 

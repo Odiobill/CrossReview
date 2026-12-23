@@ -21,6 +21,8 @@ class AcceptanceTests(unittest.TestCase):
             self.assertLessEqual(required, set(check(Path(directory) / 'missing')))
 
     def test_missing_evidence_blocks_release(self):
+        self.assertEqual(MATRIX['live']['account'], MATRIX['live']['future_revision'])
+        self.assertEqual(MATRIX['live']['read']['outcome'], 'allowed_once')
         digest = build_digest()
         rows = [dict(client=client, version='1.2.3', build=digest, mode=mode,
                      scenario=name, source='stock', cleanup=True, **expected)
@@ -34,7 +36,7 @@ class AcceptanceTests(unittest.TestCase):
             complete.write_text(json.dumps(rows))
             self.assertEqual(check(complete), [])
             for row in rows:
-                if row['scenario'] in ('future_revision', 'linked'):
+                if row['scenario'] in ('future_revision', 'linked', 'account'):
                     with self.subTest(client=row['client'], scenario=row['scenario']):
                         self.assertEqual(row.get('onboarding'), 0)
                         row['onboarding'] = 1
