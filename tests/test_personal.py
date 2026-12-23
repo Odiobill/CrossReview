@@ -2,10 +2,14 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
+from unittest.mock import patch
+
+from crossreview import isolation
 
 from crossreview.provider import personal_destination, personal_status, require_ready
 from crossreview.contracts import Blocked, Host
@@ -212,6 +216,43 @@ class PersonalIntegrationTests(SyntheticRuntime):
                 self.assertEqual(duplicate.receipt_id, outcome.receipt_id)
             self.assertEqual([form.dest for form in self.ask.forms], [self.dest])
             self.assertEqual(self.prompts(), ['ordinary', 'delegate'])
+
+    def test_revocation_and_cancel_during_project_verification_prevent_launch(self):
+        scan = os.scandir
+        start = isolation._start
+        for reason in ('cancel', 'disable'):
+            cancel = Event()
+            interrupted = False
+            launches = []
+
+            def observe(command, root, **kwargs):
+                if '--share-net' in command:
+                    launches.append(root)
+                return start(command, root, **kwargs)
+
+            def interrupt(directory):
+                nonlocal interrupted
+                if isinstance(directory, int) and not interrupted:
+                    project = Path(os.readlink(f'/proc/self/fd/{directory}'))
+                    if project.name == 'project' and (project / 'file.txt').exists():
+                        interrupted = True
+                        if reason == 'cancel':
+                            cancel.set()
+                        else:
+                            service.manage(self.host, 'disable', self.fail)
+                return scan(directory)
+
+            with (self.subTest(reason=reason), self.assignment_peer() as provider,
+                  patch.object(os, 'scandir', interrupt), patch.object(isolation, '_start', observe)):
+                service = Service(self.store, provider)
+                host = replace(self.host, request_id=reason)
+                # Give each assignment a different frozen snapshot.
+                (host.primary / 'file.txt').write_text(reason)
+                result = service.execute(host, self.job, self.ask, cancel)
+                self.assertTrue(interrupted)
+                self.assertEqual(launches, [])
+                self.assertNotEqual(result.state, 'complete')
+                self.assertFalse(self.prompts())
 
     def test_matching_anonymous_version_cannot_activate_a_saved_grant(self):
         with self.assignment_peer() as provider:

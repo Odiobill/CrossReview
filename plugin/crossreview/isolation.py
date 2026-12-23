@@ -194,14 +194,15 @@ def _start(command: list[str], root: Path, *, pass_fds: tuple[int, ...] = ()) ->
 
 
 @contextmanager
-def _staging():
-    # Never let TMPDIR direct a disposable session into a profile or checkout.
-    temp = _TEMP.lstat()
-    if (not stat.S_ISDIR(temp.st_mode) or temp.st_uid not in (0, os.getuid())
-            or (temp.st_mode & 0o022 and not temp.st_mode & stat.S_ISVTX)
-            or _in_repository(_TEMP)):
-        raise Blocked('unsafe_personal_runtime')
-    with tempfile.TemporaryDirectory(prefix='crossreview-', dir=_TEMP) as name:
+def _staging(*, personal: bool = False):
+    if personal:
+        # Never let TMPDIR direct the personal profile or project into a checkout.
+        temp = _TEMP.lstat()
+        if (not stat.S_ISDIR(temp.st_mode) or temp.st_uid not in (0, os.getuid())
+                or (temp.st_mode & 0o022 and not temp.st_mode & stat.S_ISVTX)
+                or _in_repository(_TEMP)):
+            raise Blocked('unsafe_personal_runtime')
+    with tempfile.TemporaryDirectory(prefix='crossreview-', dir=_TEMP if personal else None) as name:
         root = Path(name)
         try:
             (root / 'settings.json').write_text(json.dumps(settings()), encoding='utf-8')
@@ -307,6 +308,47 @@ def _personal_mounts(stack: ExitStack, personal: _PersonalRuntime, expected: tup
     return fds, staged
 
 
+def _verify_project(project_fd: int, package: Package) -> None:
+    # materialize verified these frozen bytes against the screened manifest.
+    files = dict(package.files)
+    directories = {str(parent) for name in files for parent in Path(name).parents}
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+
+    def visit(parent_fd: int, name: str, relative: str) -> None:
+        directory = os.open(name, flags | os.O_DIRECTORY, dir_fd=parent_fd)
+        try:
+            info = os.fstat(directory)
+            if info.st_mode != (stat.S_IFDIR | 0o500) or info.st_uid != os.getuid():
+                raise Blocked('package_changed')
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    path = relative + entry.name
+                    if path in directories:
+                        directories.remove(path)
+                        visit(directory, entry.name, path + '/')
+                        continue
+                    data = files.pop(path, None)
+                    if data is None or not entry.is_file(follow_symlinks=False):
+                        raise Blocked('package_changed')
+                    fd = os.open(entry.name, flags, dir_fd=directory)
+                    with os.fdopen(fd, 'rb') as stream:
+                        meta = os.fstat(fd)
+                        if (meta.st_mode != (stat.S_IFREG | 0o400) or meta.st_uid != os.getuid()
+                                or meta.st_nlink != 1 or meta.st_size != len(data)
+                                or stream.read(len(data) + 1) != data):
+                            raise Blocked('package_changed')
+        finally:
+            os.close(directory)
+
+    try:
+        directories.discard('.')
+        visit(project_fd, '.', '')
+    except OSError as exc:
+        raise Blocked('package_changed') from exc
+    if files or directories:
+        raise Blocked('package_changed')
+
+
 @contextmanager
 def _confined(package: Package, binary: Path, args: list[str], authorized: Callable[[], bool],
               readonly_mounts: tuple[tuple[Path, str], ...] = (), *, check: ConfinementCheck | None = None,
@@ -316,7 +358,7 @@ def _confined(package: Package, binary: Path, args: list[str], authorized: Calla
     elif type(check) is not ConfinementCheck:
         raise Blocked('invalid_confinement_check')
     check.consume()
-    with _staging() as root:
+    with _staging(personal=personal is not None) as root:
         with ExitStack() as stack:
             if personal:
                 fds, staged = _personal_mounts(stack, personal, expected, root, package)
@@ -327,9 +369,18 @@ def _confined(package: Package, binary: Path, args: list[str], authorized: Calla
             if not authorized():
                 raise Blocked('authorization_withdrawn')
             if personal:
+                def staged_unchanged():
+                    return all(_identity(path.lstat()) == identity for path, identity in staged.items())
+
+                if not staged_unchanged():
+                    raise Blocked('personal_runtime_changed')
+                _check_profile_mounts(root)
+                _verify_project(fds['/project'], package)
+                # Recheck revocation after walking the staged tree, just before launch.
+                if not authorized():
+                    raise Blocked('authorization_withdrawn')
                 # Bind only the checked objects, even if a pathname changes during startup.
-                if (personal.inspect() != expected
-                        or any(_identity(path.lstat()) != identity for path, identity in staged.items())):
+                if personal.inspect() != expected or not staged_unchanged():
                     raise Blocked('personal_runtime_changed')
                 session = _start(command, root, pass_fds=tuple(fds.values()))
             else:

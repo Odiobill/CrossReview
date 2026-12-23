@@ -303,9 +303,18 @@ class Service:
         def authorized():
             return current() and matches() and current()
 
+        # A personal launch checks the full snapshot, verifies the staged
+        # project, then checks the grant and cancellation again before spawn.
+        recheck_launch = False
+
         def authorize_launch():
+            nonlocal recheck_launch
+            if recheck_launch:
+                recheck_launch = False
+                return current()
             if not authorized():
                 return False
+            recheck_launch = True
             metadata['possibly_disclosed'] = True
             return True
 

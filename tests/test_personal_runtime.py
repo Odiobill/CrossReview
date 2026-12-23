@@ -133,7 +133,7 @@ class PersonalRuntimeTests(SyntheticRuntime):
                 with self.server.accept()[0] as client:
                     self.assertEqual(client.recv(32), b'synthetic')
             self.assertEqual(len(roots), 2)
-            self.assertEqual(calls, ['launch', 'launch'])
+            self.assertEqual(calls, ['launch', 'launch'] * 2)
             self.assertEqual(list(self.profile.iterdir()), [self.profile / 'history'])
 
     def test_cancel_removes_private_profile(self):
@@ -274,6 +274,20 @@ except Blocked as error:
             with provider.sandbox(package(), self.dest, self.fail):
                 self.fail('unexpected launch')
 
+    def test_anonymous_uses_private_tempdir_even_if_personal_root_is_unsafe(self):
+        if isolation.confinement_status() != 'ready':
+            self.skipTest('requires Bubblewrap')
+        unsafe = self.home / 'unsafe'
+        (unsafe / '.git').mkdir(parents=True)
+        private = self.home / 'private'
+        private.mkdir(mode=0o700)
+        with (patch.object(isolation, '_TEMP', unsafe), patch.dict(os.environ, TMPDIR=str(private)),
+              patch.object(tempfile, 'tempdir', None)):
+            self.assertEqual(isolation.confinement_status(), 'ready')
+            with isolation._confined(package(), Path('/usr/bin/true'), [], lambda: True) as child:
+                self.assertEqual(child.staging.parent, private)
+                self.assertEqual(child.process.wait(timeout=2), 0)
+
     def test_ambient_tempdir_cannot_select_profile_or_checkout(self):
         target = self.profile / 'tmp'
         target.mkdir()
@@ -294,8 +308,8 @@ except Blocked as error:
         materialize = isolation.materialize
 
         @contextmanager
-        def in_checkout():
-            with staging() as root:
+        def in_checkout(*, personal=False):
+            with staging(personal=personal) as root:
                 (root / '.git').touch()
                 yield root
 
@@ -351,6 +365,53 @@ except Blocked as error:
                     self.fail('changed input launched')
             self.assertFalse(root.exists())
             self.assertTrue((self.profile / 'history').exists())
+
+    def test_nested_changes_during_authorization_prevent_launch(self):
+        materialize = isolation.materialize
+
+        def capture(view, directory):
+            nonlocal project
+            if view.files:
+                project = directory
+            return materialize(view, directory)
+
+        for change in ('edit', 'replace', 'unexpected', 'empty', 'symlink', 'fifo', 'missing', 'oversized'):
+            project = None
+
+            def authorize():
+                directory = project / 'nested'
+                child = directory / 'rates.py'
+                directory.chmod(0o700)
+                if change == 'edit':
+                    child.chmod(0o600)
+                    child.write_bytes(b'rate = 99\n')
+                    child.chmod(0o400)
+                elif change == 'oversized':
+                    child.chmod(0o600)
+                    with child.open('ab') as stream:
+                        stream.truncate(128 * 1024 * 1024)
+                    child.chmod(0o400)
+                elif change == 'unexpected':
+                    (directory / 'extra').touch(mode=0o400)
+                elif change == 'empty':
+                    (directory / 'empty').mkdir(mode=0o500)
+                else:
+                    child.unlink()
+                    if change == 'replace':
+                        child.write_bytes(b'rate = 99\n')
+                        child.chmod(0o400)
+                    elif change == 'symlink':
+                        child.symlink_to(self.profile / 'history')
+                    elif change == 'fifo':
+                        os.mkfifo(child, 0o400)
+                directory.chmod(0o500)
+                return True
+
+            with (self.subTest(change=change), self.peer() as provider,
+                  patch.object(isolation, 'materialize', capture), self.assertRaisesRegex(Blocked, 'package_changed')):
+                with provider.sandbox(package('nested/rates.py'), self.dest, authorize):
+                    self.fail('unexpected launch')
+            self.assertFalse(project.parent.exists())
 
     def test_settings_alias_refused_before_authorization(self):
         materialize = isolation.materialize
