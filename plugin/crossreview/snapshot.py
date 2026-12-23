@@ -178,8 +178,20 @@ def _working(repo: Repo, prior: dict[str, tuple[str, str]]):
             if old != sparse.get(name):
                 changed.add(name)
             continue
-        if old == indexed and (cached == (info.st_ctime_ns, info.st_mtime_ns, info.st_size)
-                               or indexed[0] == '160000' and stat.S_ISDIR(info.st_mode)):
+        if indexed[0] == '160000' and stat.S_ISDIR(info.st_mode):
+            # A checkout inside an initialized submodule can move HEAD without
+            # touching the superproject's index or the directory's timestamps.
+            module = repo.root / name
+            try:
+                (module / '.git').lstat()
+            except FileNotFoundError:
+                head = indexed[1]  # Uninitialized submodule.
+            else:
+                head = git(module, 'rev-parse', '--verify', 'HEAD^{commit}').decode('ascii').strip()
+            if old != indexed or head != indexed[1]:
+                raise Blocked('unsupported_file')
+            continue
+        if old == indexed and cached == (info.st_ctime_ns, info.st_mtime_ns, info.st_size):
             continue
         if old is None or not _matches_blob(repo, name, old):
             changed.add(name)

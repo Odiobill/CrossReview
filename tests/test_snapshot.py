@@ -90,6 +90,20 @@ class SnapshotTests(unittest.TestCase):
             with self.assertRaises(Blocked):
                 freeze(resolve(self.a, None), self.job(target_mode='working', untracked_paths=(selected,)))
 
+    def test_moving_submodule_head_invalidates_working_snapshot(self):
+        module = make_repo(self.a.parent / 'module')
+        run(module, 'commit', '--allow-empty', '-qm', 'second')
+        run(self.a, '-c', 'protocol.file.allow=always', 'submodule', 'add', str(module), 'nested')
+        run(self.a, 'commit', '-qm', 'pin module')
+        repo = resolve(self.a, None)
+        job = replace(self.job(target_mode='working'), base='HEAD')
+        snap = freeze(repo, job)
+        self.assertTrue(unchanged(snap))
+        run(self.a / 'nested', 'checkout', '-q', '--detach', 'HEAD^')
+        self.assertFalse(unchanged(snap))
+        with self.assertRaisesRegex(Blocked, 'unsupported_file'):
+            freeze(repo, job)
+
     def test_working_selection_and_staleness_never_run_clean_filter(self):
         (self.a / '.git/info/attributes').write_text('file.txt filter=marker\n')
         run(self.a, 'config', 'filter.marker.clean', "touch filter-ran; printf 'synthetic\\n'")
