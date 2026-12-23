@@ -55,11 +55,12 @@ class PluginTests(unittest.TestCase):
                                                             'stroke-linecap', 'stroke-linejoin'})
                     self.assertNotIn('url(', ''.join(path.attrib.values()).lower())
 
-    def test_packaged_preview_matches_readme(self):
+    def test_packaged_release_matches_readme(self):
         stage = build(Path(self.enterContext(tempfile.TemporaryDirectory())) / 'plugin')
         manifest = json.loads((stage / '.codex-plugin/plugin.json').read_text())
         readme = (Path(__file__).resolve().parents[1] / 'README.md').read_text()
-        self.assertIn('Local personal release candidate · ' + manifest['version'], readme)
+        release = 'v' + manifest['version']
+        self.assertIn(f'[CrossReview {release}](https://github.com/Odiobill/CrossReview/releases/tag/{release})', readme)
         for document in (manifest['description'], manifest['interface']['longDescription'],
                          (stage / 'skills/crossreview/SKILL.md').read_text(), readme):
             for term in ('consent', 'repository', 'default'):
