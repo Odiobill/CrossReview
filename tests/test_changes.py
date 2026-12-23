@@ -93,6 +93,32 @@ class ChangesTests(unittest.TestCase):
         self.assertIn('index_changed', result['limitations'])
         self.assertEqual(result['changed_paths'], ['file.txt'])
 
+    def test_staging_empty_intent_to_add_changes_logical_index(self):
+        (self.root / 'empty').touch()
+        run(self.root, 'add', '--intent-to-add', 'empty')
+        self.assertEqual(run(self.root, 'diff', '--cached', '--name-only'), b'')
+        before = capture(self.repo, implementation())
+        run(self.root, 'add', 'empty')
+        self.assertEqual(run(self.root, 'diff', '--cached', '--name-only'), b'empty\n')
+        self.assertFalse(stable(before))
+        result = observe(before)
+        self.assertFalse(result['complete'])
+        self.assertIn('index_changed', result['limitations'])
+        self.assertEqual(result['changed_paths'], [])
+
+    def test_assume_unchanged_is_logical_drift(self):
+        before = capture(self.repo, implementation())
+        run(self.root, 'update-index', '--assume-unchanged', 'file.txt')
+        self.assertFalse(stable(before))
+        self.assertIn('index_changed', observe(before)['limitations'])
+
+    def test_literal_colon_prefixed_additions(self):
+        (self.root / '.gitignore').write_text(':ignored\nordinary\n')
+        with self.assertRaisesRegex(Blocked, 'ignored_path'):
+            capture(self.repo, implementation(write_paths=(':ignored',)))
+        before = capture(self.repo, implementation(write_paths=(':ordinary',)))
+        self.assertIsNone(before.preimages[':ordinary'])
+
     def test_branch_head_and_linked_detach(self):
         linked = link(self.root, self.root.parent / 'linked')
         before = capture(resolve(linked, None), implementation())

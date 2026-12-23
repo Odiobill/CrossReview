@@ -40,8 +40,9 @@ def git(root: Path, *args: str, inventory_limit: int | None = None) -> bytes:
         if inventory_limit is None:
             return subprocess.check_output(command, env=env, stdin=subprocess.DEVNULL,
                                            stderr=subprocess.DEVNULL)
-        # Only for NUL-delimited inventories and presence probes. A warning (e.g.
-        # unreadable directories) can accompany exit 0. Treat any line as unsafe.
+        # A warning (e.g. unreadable directories) can accompany exit 0.
+        # NUL-delimited inventories reject lines. The --debug index parser
+        # consumes the entire structured output and rejects extra lines.
         if args[0] == 'check-ignore' or '--ignored' in args:
             del env['GIT_LITERAL_PATHSPECS']
         with subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL,
@@ -55,7 +56,8 @@ def git(root: Path, *args: str, inventory_limit: int | None = None) -> bytes:
                 if status == 1 and not data:
                     return b''
                 raise Blocked('ignored_path' if args[0] == 'check-ignore' else 'unsupported_excludes')
-            if status or b'\n' in data or (data and not data.endswith(b'\0')):
+            debug_index = args[0] == 'ls-files' and '--debug' in args
+            if status or (not debug_index and data and (b'\n' in data or not data.endswith(b'\0'))):
                 raise Blocked('incomplete_inventory')
             return data
     except (OSError, subprocess.CalledProcessError) as exc:

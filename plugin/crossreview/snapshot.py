@@ -127,19 +127,20 @@ def _blob(repo: Repo, tree: dict[str, tuple[str, str]], name: str) -> tuple[byte
 _INDEX_ENTRY = re.compile(
     rb'([HhSs]) ([0-7]{6}) ([0-9a-f]{40}(?:[0-9a-f]{24})?) 0\t([^\0]+)\0'
     rb'  ctime: (\d+):(\d+)\n  mtime: (\d+):(\d+)\n'
-    rb'  dev: \d+\tino: \d+\n  uid: \d+\tgid: \d+\n  size: (\d+)\tflags: [0-9a-f]+\n')
+    rb'  dev: \d+\tino: \d+\n  uid: \d+\tgid: \d+\n  size: (\d+)\tflags: ([0-9a-f]+)\n')
 
 
-def _index(repo: Repo):
-    listing = git(repo.root, 'ls-files', '-v', '--stage', '--debug', '-z')
+def _index(repo: Repo, *, inventory_limit: int | None = None):
+    options = {} if inventory_limit is None else dict(inventory_limit=inventory_limit)
+    listing = git(repo.root, 'ls-files', '-v', '--stage', '--debug', '-z', **options)
     offset = 0
     while offset < len(listing):
         entry = _INDEX_ENTRY.match(listing, offset)
         if not entry:
             raise Blocked('unsupported_index')
-        flag, mode, oid, path, cs, cn, ms, mn, size = entry.groups()
+        flag, mode, oid, path, cs, cn, ms, mn, size, flags = entry.groups()
         times = int(cs) * 10**9 + int(cn), int(ms) * 10**9 + int(mn), int(size)
-        yield os.fsdecode(path), (mode.decode(), oid.decode()), flag.upper() == b'S', times
+        yield os.fsdecode(path), (mode.decode(), oid.decode()), flag.upper() == b'S', times, int(flags, 16)
         offset = entry.end()
 
 
@@ -177,7 +178,7 @@ def _working(repo: Repo, prior: dict[str, tuple[str, str]]):
     # A working-tree Git diff can execute configured clean/process filters
     # before consent. Compare cached stat information and raw candidates instead.
     tracked, sparse, changed = set(), {}, set()
-    for name, indexed, skip, cached in _index(repo):
+    for name, indexed, skip, cached, _ in _index(repo):
         tracked.add(name)
         old = prior.get(name)
         try:

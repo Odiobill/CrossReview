@@ -16,6 +16,8 @@ Entry = tuple[str, str]  # Git mode and raw blob object ID
 Preimage = tuple[bytes, str]  # selected working contents and mode
 INVENTORY_LIMIT = 64 * 1024 * 1024
 MAX_RESPONSE = 1024 * 1024
+# Git CE_VALID (assume unchanged) and CE_INTENT_TO_ADD affect staging semantics.
+LOGICAL_FLAGS = 0x8000 | (1 << 29)
 
 
 @dataclass(frozen=True)
@@ -23,7 +25,7 @@ class Checkout:
     identity: tuple[int, ...]
     branch: bytes
     head: str
-    index: dict[str, Entry]
+    index: dict[str, tuple[Entry, int]]
 
 
 @dataclass(frozen=True)
@@ -53,17 +55,14 @@ def _checkout(repo, expected=None):
     if replace(current, head=repo.head) != repo:
         raise Blocked('repository_changed')
     branch = git(repo.root, 'rev-parse', '--symbolic-full-name', 'HEAD')
-    raw = git(repo.root, 'ls-files', '--stage', '-t', '-z', inventory_limit=INVENTORY_LIMIT)
     index = {}
-    for entry in raw.split(b'\0'):
-        if not entry:
-            continue
-        metadata, name = entry.split(b'\t', 1)
-        flag, mode, oid, stage = metadata.decode('ascii').split()
-        # Sparse and unresolved paths have no single ordinary working preimage.
-        if flag != 'H' or stage != '0':
+    for name, entry, sparse, _, flags in snapshot._index(repo, inventory_limit=INVENTORY_LIMIT):
+        # The shared parser rejects unmerged stages. Sparse paths and names
+        # unsuitable for the bounded inventory remain unsupported.
+        if sparse or '\n' in name:
             raise Blocked('unsupported_index')
-        index[name.decode()] = mode, oid
+        name.encode('utf-8')
+        index[name] = entry, flags & LOGICAL_FLAGS
     return Checkout(identity, branch, current.head, index)
 
 
@@ -135,7 +134,8 @@ def _scan(repo, job, checkout, previous=(), limitations=None):
     files, preimages, dirty, stamps = {}, {}, set(), {}
     total = 0
     for name in sorted(names):
-        old, staged = tree.get(name), index.get(name)
+        old = tree.get(name)
+        staged = index[name][0] if name in index else None
         try:
             stamps[name], raw, disk = _disk(repo, name, old, staged, name in selected, name in untracked)
         except Blocked as error:
@@ -161,7 +161,9 @@ def _scan(repo, job, checkout, previous=(), limitations=None):
         raise Blocked('snapshot_too_large')
     if limitations is None:
         for name in selected - tree.keys():
-            git(repo.root, 'check-ignore', '--no-index', '--', name, inventory_limit=INVENTORY_LIMIT)
+            # check-ignore rejects GIT_LITERAL_PATHSPECS. Anchor a leading colon
+            # after ./ so Git checks the exact filename without pathspec magic.
+            git(repo.root, 'check-ignore', '--no-index', '--', './' + name, inventory_limit=INVENTORY_LIMIT)
     if (_checkout(repo, checkout.identity) != checkout or _inventory(repo) != (untracked, excludes)
             or any(_stamp(repo, name) != stamp for name, stamp in stamps.items())):
         raise Blocked('inputs_changed')
