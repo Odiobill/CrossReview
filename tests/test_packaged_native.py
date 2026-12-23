@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import secrets
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -26,7 +27,7 @@ class PackagedNativeTests(unittest.TestCase):
         peer = Path(__file__).resolve().parent / 'fixtures/packaged_peer.py'
         source = f'''#include <unistd.h>
 int main(void) {{
-    execl("/usr/bin/python3", "python3", "-B", {json.dumps(str(peer))}, (char *)0);
+    execl({json.dumps(sys.executable)}, {json.dumps(sys.executable)}, "-B", {json.dumps(str(peer))}, (char *)0);
     return 1;
 }}
 '''

@@ -141,6 +141,13 @@ class DoctorTests(unittest.TestCase):
                              dict(state='unavailable', reason='namespace_unavailable'))
             start.assert_called_once()
 
+    def test_doctor_skips_group_or_world_writable_cli(self):
+        for mode in (0o775, 0o757):
+            with self.subTest(mode=oct(mode)):
+                self.cli.chmod(mode)
+                self.assert_unknown('unsupported')
+                self.launch.assert_not_called()
+
     def test_untrusted_or_ambiguous_cli(self):
         shadow = self.host.primary / 'agy'
         shutil.copy(self.cli, shadow)
@@ -168,6 +175,10 @@ class DoctorTests(unittest.TestCase):
         self.assert_unknown('unsupported')
         self.launch.assert_not_called()
         self.cli.write_bytes(WRAPPER)
+        target.chmod(0o775)
+        self.assert_unknown('unsupported')
+        self.launch.assert_not_called()
+        target.chmod(0o755)
         self.assertEqual(self.doctor()['version'], '1.5.30')
         self.assertEqual(self.launch.call_args.args[0], target)
         target.write_bytes(WRAPPER)

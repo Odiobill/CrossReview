@@ -97,7 +97,7 @@ The CLI uses the current sign-in, including after an account switch. CrossReview
 
 ### Request a second opinion
 
-Ask “Review my working changes independently.” If `review` returns `fallback` with `route=native`, Codex may arrange **one independent local review** of those changes. The route itself completes no review. A repeat marked `pending` authorizes no extra review. Ask “Review these changes only through Antigravity” for an external-only review or “Delegate a read-only investigation to Antigravity” for `delegate`. These requests require an external result. If your client omits stable request IDs, identical requests may remain pending. Report that state and avoid automatic retries.
+Ask “Review my working changes independently.” If `review` returns `fallback` with `route=native`, Codex may arrange **one independent local review** of those changes. The route itself completes no review. A repeat marked `pending` authorizes no extra review. Ask “Review these changes only through Antigravity” for an external-only review or “Delegate a read-only investigation to Antigravity” for `delegate`. These requests require an external result. Two user requests can match on worktree, assignment kind, target mode and selected paths (including named artifacts). If either lacks a stable client request ID, the later request can remain `pending` even after a change of purpose or revision. Report that state and avoid automatic retries.
 
 ## Privacy and removal
 

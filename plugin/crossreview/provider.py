@@ -34,7 +34,10 @@ def installed_header(path: Path) -> bytes:
     """Read only a bounded prefix at an allowlisted, unaliased install path."""
     if (not path.is_absolute() or path.resolve(strict=True) != path
             or not path.is_file() or not os.access(path, os.X_OK)
-            or path.stat().st_nlink != 1 or _in_repository(path.parent)):
+            or _in_repository(path.parent)):
+        return b''
+    info = path.stat()
+    if info.st_nlink != 1 or info.st_uid not in (0, os.getuid()) or info.st_mode & 0o022:
         return b''
     with path.open('rb') as stream:
         return stream.read(len(_WRAPPER) + 1)

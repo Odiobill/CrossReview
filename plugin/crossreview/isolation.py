@@ -46,8 +46,6 @@ class _PersonalRuntime:
         current = self.binary.stat()
         if (current.st_dev, current.st_ino, current.st_ctime_ns) != identity:
             raise Blocked('personal_runtime_changed')
-        if info.st_uid not in (0, os.getuid()) or info.st_mode & 0o022:
-            raise Blocked('untrusted_installation')
         return identity
 
     @contextmanager
