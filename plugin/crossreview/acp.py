@@ -421,7 +421,7 @@ def run_turn(process: SessionProcess, destination: Destination, package: Package
 
 
 class PersonalProvider:
-    """Closed until a signed-in trial validates an installation and sign-in mapping."""
+    """Public assignments stay blocked pending a synthetic review and release decision."""
 
     run_turn = staticmethod(run_turn)
 

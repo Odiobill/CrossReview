@@ -1,7 +1,7 @@
 {
   "name": "crossreview",
-  "version": "0.1.3",
-  "description": "Personal mode for one developer on a trusted machine. Check local readiness and use an optional Markdown vault. Enrollment, live Antigravity reviews and delegation are blocked until the signed-in runtime is validated.",
+  "version": "0.1.4",
+  "description": "Personal mode for one developer on a trusted machine. Check local readiness and use an optional Markdown vault. Enrollment, live Antigravity reviews and delegation are blocked. A synthetic review still needs separate authorization.",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
   "author": {
@@ -10,7 +10,7 @@
   "interface": {
     "displayName": "CrossReview",
     "shortDescription": "Code review and project memory",
-    "longDescription": "Independent perspectives. Shared knowledge. Use personal mode on one trusted machine to check your setup and recall decisions from a Git-backed Markdown vault. Status is passive. Doctor can check the CLI version offline. Enrollment, live Antigravity reviews and delegation are blocked until the signed-in runtime is validated. Eligible review requests can route to one independent local review. Requires Linux, Python 3.11+, Git and Bubblewrap.",
+    "longDescription": "Independent perspectives. Shared knowledge. Use personal mode on one trusted machine to check your setup and recall decisions from a Git-backed Markdown vault. Status is passive. Doctor can check the CLI version offline. An empty signed-in session succeeded without a prompt on one machine. Enrollment, live Antigravity reviews and delegation are blocked. A synthetic review still needs separate authorization. Eligible review requests can route to one independent local review. Requires Linux, Python 3.11+, Git and Bubblewrap.",
     "developerName": "CrossReview",
     "category": "Developer Tools",
     "capabilities": [

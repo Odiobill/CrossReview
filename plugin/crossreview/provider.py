@@ -16,9 +16,10 @@ PERSONAL_VERSION = '1.6.1'
 
 
 PREVIEW_LIMIT = ('Live Antigravity reviews, delegation and enrollment are blocked in this preview. '
-                 'The signed-in runtime needs validation.')
-PERSONAL_POLICY = ('Personal mode trusts the current CLI sign-in and requests paid fallback off. '
-                   'The account, requested model and billing remain unverified. Charges are possible.')
+                 'One empty signed-in session succeeded. '
+                 'A synthetic review needs separate approval.')
+PERSONAL_POLICY = ('Personal mode trusts the current CLI sign-in via the desktop and requests paid fallback off. '
+                   'Account, requested model and billing are unverified. Charges are possible.')
 CLI_UNAVAILABLE = 'The agy CLI is unavailable.'
 _SYSTEM_CLI = Path('/usr/bin/agy')
 _NATIVE_CLI = Path('/usr/lib/antigravity-cli/agy')
@@ -174,6 +175,6 @@ def readiness(reasons: tuple[str, ...], version_check: Json | None = None) -> Js
             'unsupported': 'Doctor skipped the version check for an unsupported installation.',
             'unavailable': 'The local sandbox is unavailable for the version check.',
         }.get(state, 'The CLI version was not checked.'))
-    parts.append('Local diagnostics and the optional vault still work. '
-                 'Signing in again or refreshing quota cannot enable assignments.')
+    parts.append('Local diagnostics and the vault work. '
+                 'Signing in or refreshing quota cannot enable assignments.')
     return dict(state='blocked', summary=' '.join(parts))

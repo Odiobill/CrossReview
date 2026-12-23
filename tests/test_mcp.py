@@ -95,7 +95,8 @@ class ProtocolTests(unittest.TestCase):
         schema = params['requestedSchema']
         self.assertEqual(schema['required'], ['refresh_quota'])
         self.assertIs(schema['properties']['refresh_quota']['default'], False)
-        for word in ('Google', 'CLI', 'logs', 'cache', 'project', 'Codex'):
+        self.assertNotIn('temporary CLI profile', params['message'])
+        for word in ('Google', 'CLI sign-in', 'logs', 'cache', 'project', 'Codex'):
             self.assertIn(word, params['message'])
         return form['id']
 
@@ -511,9 +512,11 @@ class ProtocolTests(unittest.TestCase):
         message = params['message']
         for phrase in ('Google', 'Antigravity', 'requested model gemini-4-neon-high',
                        'account', 'switch', 'linked worktrees', 'unchanged', 'miss',
-                       'retain', 'charges', 'CLI profile', 'desktop', 'bus', 'network',
+                       'retain', 'charges are possible', 'temporary CLI profile',
+                       'existing desktop sign-in', 'bus', 'network',
                        'quota', 'read-only', '$crossreview disable', next(iter(self.meta['workspaces']))):
             self.assertIn(phrase, message)
+        self.assertNotIn('existing cli profile', message.lower())
         self.assertNotIn('test-account', message)
         self.assertNotIn('overages disabled', message)
         self.send(id=self.forms[0]['id'], result=dict(action='accept', content=dict(enable=True)))

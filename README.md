@@ -10,8 +10,8 @@
 
 CrossReview is a Linux plugin for Codex. Keep procedures, project decisions and preferences in a Git-backed Markdown vault, then recall them from a fresh session. The files are ordinary Markdown that you can edit in Obsidian or your favorite editor.
 
-> **Developer preview · 0.1.3**
-> CrossReview runs in personal mode for one developer on a trusted machine. It has no mode switch. Try a disposable project and synthetic notes. Local diagnostics and the optional vault work without Antigravity. Enrollment, live Antigravity reviews and read-only delegation are **blocked** pending validation of the signed-in runtime. See [Provider status](#provider-status).
+> **Developer preview · 0.1.4**
+> CrossReview runs in personal mode for one developer on a trusted machine. It has no mode switch. Try a disposable project and synthetic notes. Local diagnostics and the optional vault work without Antigravity. Enrollment, live Antigravity reviews and read-only delegation are **blocked**. A synthetic review still needs separate authorization. See [Provider status](#provider-status).
 
 ## Install in Codex
 
@@ -80,8 +80,8 @@ Doctor assumes the installed executables stay in place between validation and la
 | Code | Meaning |
 | --- | --- |
 | `provider_unavailable` | CrossReview could not find the CLI. Local features still work. |
-| `personal_runtime_unvalidated` | The signed-in launch arrangement still needs a separately authorized trial. |
-| `provider_sign_in_isolation_unverified` | The profile and desktop access needed for sign-in remain unverified. |
+| `personal_runtime_unvalidated` | The empty signed-in session succeeded. A model turn still needs testing. |
+| `provider_sign_in_isolation_unverified` | Desktop sign-in isolation during an assignment remains unverified. |
 | `version_unverified` | This call did not establish the CLI version. Status always skips the check. Doctor removes this reason only on success. |
 
 Doctor reports `version_check.state` as `verified`, `unavailable` for a missing CLI or sandbox, `unsupported` for an unrecognized installation, or `failed` when the check fails. For example, a timeout leaves the version unknown. Even a verified version leaves live assignments blocked.
@@ -90,9 +90,9 @@ Doctor reports `version_check.state` as `verified`, `unavailable` for a missing 
 
 The assignment path has been tested offline with synthetic data. A release enabling it must ask for **fresh approval** through a Codex form, off by default. Approval would cover eligible independent reviews and explicitly requested read-only delegation to Google through Antigravity for this repository and its linked worktrees until disabled. Separate clones and model changes need separate consent. Old account-specific grants cannot authorize personal use.
 
-Personal mode trusts whichever account is signed in to the official CLI, including after an account switch. CrossReview requests paid fallback off. Assignments consume quota and charges are possible. The requested model is `gemini-4-neon-high`. Status, doctor and quota readings leave the account, effective billing policy and session model unverified.
+Each assignment would use a fresh temporary CLI profile with read-only settings. The installed CLI profile stays outside the sandbox. Antigravity would use the existing desktop sign-in, including after an account switch. CrossReview requests paid fallback off. Assignments consume quota and charges are possible. The requested model is `gemini-4-neon-high`. Status, doctor and quota readings leave the account, effective billing policy and session model unverified.
 
-Treat every file visible to the CLI at launch as potentially shared with Google, even if the session fails before a prompt. The screened read-only view can include unchanged files. Filters can miss secrets and Google may retain data. Disabling cannot recall prior disclosures. The CLI would have access to its writable profile, the desktop sign-in bus and the network. These can expose more than a single credential or Google endpoint. The CLI may refresh authentication and write history or cache. The live checkout, vault and full home directory stay outside the view.
+Treat every file visible to the CLI at launch as potentially shared with Google, even if the session fails before a prompt. The screened read-only view can include unchanged files. Filters can miss secrets and Google may retain data. Disabling cannot recall prior disclosures. Desktop bus and network access can expose more than one credential or Google endpoint. The CLI may refresh credentials and write history or cache. Removing the temporary profile cannot erase provider logs. The live checkout, vault and full home directory stay outside the view.
 
 ### Request a second opinion
 
@@ -127,11 +127,14 @@ The acceptance suite uses synthetic repositories and a simulated provider. A pas
 
 The synthetic tests exercise ACP server version `1.6.1`, the default mode and the requested model. Run the suite inside a network-disabled namespace with only loopback to include the personal runtime tests. The tests skip those launches when the outer namespace or Bubblewrap is unavailable.
 
-The [empty signed-in session trial](docs/validation/2026-12-23-empty-acp-session.md) succeeded on one Linux machine using a disposable CLI profile. It sent no model prompt. The tested mapping still needs integration and verification.
+The [empty signed-in session trial](docs/validation/2026-12-23-empty-acp-session.md) succeeded on one Linux machine using a disposable CLI profile. It sent no model prompt. The gated runtime now uses that layout. The trial established session setup only.
 
-1. Adapt the gated runtime to the tested disposable profile and system file layout. Verify isolation offline and keep the release gate closed.
-2. With separate authorization, try one screened synthetic assignment. Check the actual server version, sign-in, session model, mode, thinking level when exposed, tool permissions and any evidence of paid fallback.
-3. Review the evidence and make a separate release decision before considering real code. Require a fresh consent scope for the first live release.
+The gated runtime supports up to **2,950 screened project files in total**, including unchanged context. Larger sets fail before the signed-in launch with `personal_project_too_large`. CrossReview never truncates the set. Linux must support sealed memfds and provide enough file descriptors for one per file plus launch overhead.
+
+The tested layout requires a safe `/tmp` outside repositories, with the sticky bit if shared. Trusted, root-owned system files include a regular `/etc/resolv.conf` and an `/etc/ssl/cert.pem` symlink to a regular CA bundle under `/etc/ca-certificates`. Unsupported mounts, including a bind mount over the resolver, block launch.
+
+1. With separate authorization, try one screened synthetic review. Check the actual server version, sign-in, session model, mode, thinking level when exposed, tool permissions and any evidence of paid fallback.
+2. Review the evidence and make a separate release decision before considering real code. Require a fresh consent scope for the first live release.
 
 ## License
 
