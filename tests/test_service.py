@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -6,6 +7,7 @@ from threading import Event
 import hashlib
 import json
 import unittest
+from unittest.mock import patch
 
 from crossreview.contracts import Host
 from crossreview.provider import require_ready
@@ -170,6 +172,97 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.execute().state, 'pending')
         self.assertNotEqual(self.execute().state, 'complete')
         self.assertEqual(self.provider.prompt_count, 1)
+
+    def cancel_in_receipt_transaction(self, operation):
+        ledger = self.service.ledger
+        write = getattr(ledger, operation)
+        transaction = self.store.transaction
+
+        @contextmanager
+        def cancel_after_lock():
+            with transaction() as con:
+                self.cancel.set()
+                yield con
+
+        def wrapped(*args, **kwargs):
+            if operation == 'advance' and args[2] != 'native':
+                return write(*args, **kwargs)
+            with patch.object(self.store, 'transaction', cancel_after_lock):
+                return write(*args, **kwargs)
+
+        with patch.object(ledger, operation, wrapped):
+            result = self.execute()
+        self.assertTrue(self.cancel.is_set())
+        self.cancel.clear()
+        self.assertEqual((result.state, result.route, result.limitations), ('pending', 'none', ('cancelled',)))
+        self.assertIsNone(result.decision)
+        return result
+
+    def assert_interrupted(self, result):
+        receipt, = self.other.ledger.recent(self.repo.key)
+        self.assertEqual(receipt.id, result.receipt_id)
+        self.assertEqual((receipt.state, receipt.route, receipt.report_digest), ('interrupted', None, None))
+
+    def assert_one_recovery(self, result, prompts=1):
+        continued = self.execute(self.other)
+        self.assertEqual((continued.state, continued.receipt_id), ('fallback', result.receipt_id))
+        self.assertEqual(self.execute().state, 'pending')
+        self.assertEqual(self.provider.prompt_count, prompts)
+
+    def test_cancel_inside_review_finish(self):
+        result = self.cancel_in_receipt_transaction('finish')
+        self.assert_interrupted(result)
+        self.assert_one_recovery(result)
+
+    def test_cancel_inside_delegate_finish(self):
+        self.job = replace(self.job, kind='delegate')
+        self.provider.text = json.dumps(dict(kind='delegate', text='Draft', sources=['file.txt'], limitations=[]))
+        result = self.cancel_in_receipt_transaction('finish')
+        self.assertIsNone(result.text)
+        self.assert_interrupted(result)
+        self.assertEqual(self.execute(self.other).state, 'pending')
+        self.assertEqual(self.provider.prompt_count, 1)
+
+    def test_cancel_inside_initial_native_claim(self):
+        self.lose_readiness()
+        result = self.cancel_in_receipt_transaction('claim')
+        self.assertIsNone(result.receipt_id)
+        self.assertEqual(self.other.ledger.recent(self.repo.key), [])
+        self.assertEqual(self.execute(self.other).state, 'fallback')
+        self.assertEqual(self.execute().state, 'pending')
+        self.assertEqual(self.provider.prompt_count, 0)
+
+    def test_cancel_inside_native_transition(self):
+        self.provider.text = 'invalid'
+        result = self.cancel_in_receipt_transaction('advance')
+        self.assert_interrupted(result)
+        self.assert_one_recovery(result)
+
+    def test_cancel_inside_native_transition_before_submission(self):
+        def fail():
+            raise TimeoutError()
+
+        self.provider.before_prompt = fail
+        result = self.cancel_in_receipt_transaction('advance')
+        self.assert_interrupted(result)
+        self.assert_one_recovery(result, prompts=0)
+
+    def check_cancelled_takeover(self, ready):
+        self.provider.before_return = self.cancel.set
+        first = self.execute()
+        self.cancel.clear()
+        if not ready:
+            self.lose_readiness()
+        result = self.cancel_in_receipt_transaction('take_native')
+        self.assertEqual(result.receipt_id, first.receipt_id)
+        self.assert_interrupted(result)
+        self.assert_one_recovery(first)
+
+    def test_cancel_inside_native_takeover(self):
+        self.check_cancelled_takeover(ready=True)
+
+    def test_cancel_inside_native_takeover_after_readiness_loss(self):
+        self.check_cancelled_takeover(ready=False)
 
     def test_cancel_and_continue(self):
         self.provider.before_return = self.cancel.set

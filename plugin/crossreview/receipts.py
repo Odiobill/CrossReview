@@ -181,7 +181,7 @@ class Ledger:
                             (time.time(), claim.id, claim.token, claim.generation))
 
     def claim(self, grant: Grant, host: Host, job: Assignment, package: Package | None,
-              *, fingerprint: str | None = None) -> Claim:
+              *, fingerprint: str | None = None, cancelled: Callable[[], bool] | None = None) -> Claim:
         """A missing package requests only a native route before any disclosure."""
         if job.kind == 'implement':
             raise Blocked('invalid_implementation')
@@ -222,6 +222,8 @@ class Ledger:
                 revision = _digest((prompt.get('base'), prompt.get('head')))
             except (ValueError, AttributeError):
                 revision = _digest((job.base, job.head))
+            if package is None and cancelled is not None and cancelled():
+                return Claim('', 'cancelled', grant.generation, False)
             return self._insert(con, grant, job, package, fingerprint, identity, scope, revision, destination)
 
     @staticmethod
@@ -273,12 +275,14 @@ class Ledger:
                         (claim.id, grant.edit_generation, repo.worktree_id))
             return claim
 
-    def advance(self, claim: Claim, expected: str, target: str) -> bool:
+    def advance(self, claim: Claim, expected: str, target: str, *,
+                cancelled: Callable[[], bool] | None = None) -> bool:
         allowed = {'reserved': {'submitted', 'native', 'interrupted', 'revoked'},
                    'submitted': {'native', 'uncertain', 'interrupted', 'revoked'}}
         if target not in allowed.get(expected, set()):
             return False
-        return self._transition(claim, expected, target, 'native' if target == 'native' else None)
+        return self._transition(claim, expected, target, 'native' if target == 'native' else None,
+                                cancelled=cancelled)
 
     def _transition(self, claim, expected, target, route, report_digest=None, *, cancelled=None):
         if not claim.owner or not claim.token:
@@ -292,7 +296,7 @@ class Ledger:
             if state != expected and not (state == 'revoked' and target in ('native', 'interrupted')):
                 return False
             # BEGIN IMMEDIATE can wait after the caller's final authorization.
-            if target == 'complete' and cancelled is not None and cancelled():
+            if target in ('complete', 'native') and cancelled is not None and cancelled():
                 return False
             cursor = con.execute("UPDATE receipts SET state=?, route=?, updated=?, token=?, report_digest=? WHERE id=?",
                                  (target, route, time.time(), claim.token if target == 'submitted' else None,
@@ -309,11 +313,13 @@ class Ledger:
                                 'external' if outcome.state == 'complete' else None,
                                 (outcome.metadata or {}).get('report_digest'), cancelled=cancelled)
 
-    def take_native(self, claim: Claim) -> bool:
+    def take_native(self, claim: Claim, *, cancelled: Callable[[], bool] | None = None) -> bool:
         """Assign fallback once for a matching inactive interrupted receipt."""
         if claim.state not in ('interrupted', 'uncertain'):
             return False
         with self.store.transaction() as con:
+            if cancelled is not None and cancelled():
+                return False
             cursor = con.execute("UPDATE receipts SET state='native', route='native', updated=? "
                                  "WHERE id=? AND generation=? AND state=? AND token IS NULL",
                                  (time.time(), claim.id, claim.generation, claim.state))

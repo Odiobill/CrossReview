@@ -276,8 +276,8 @@ class Service:
                 return self._unsent(host, snapshot, grant, cancel, error.code)
             claim = self.ledger.claim(grant, host, job, package, fingerprint=snapshot.fingerprint)
             if not claim.owner:
-                if not cancel.is_set() and _native(job) and self.ledger.take_native(claim):
-                    return _result('fallback', claim.state, claim.id)
+                if _native(job):
+                    return self._take_native(claim, cancel, claim.state)
                 return _result('pending', claim.state, claim.id)
             try:
                 return self._dispatch(host, snapshot, package, grant, claim, cancel, ask_permission)
@@ -296,9 +296,16 @@ class Service:
             return _result('pending', 'cancelled')
         if not _native(job):
             return _result('unavailable', reason, unsent=True)
-        claim = self.ledger.claim(grant, host, job, None, fingerprint=snapshot.fingerprint)
-        won = claim.owner or self.ledger.take_native(claim)
-        return _result('fallback' if won else 'pending', reason, claim.id, unsent=True)
+        claim = self.ledger.claim(grant, host, job, None, fingerprint=snapshot.fingerprint,
+                                  cancelled=cancel.is_set)
+        return self._take_native(claim, cancel, reason, unsent=True)
+
+    def _take_native(self, claim, cancel, reason, *, unsent=False):
+        if claim.owner or (not cancel.is_set() and self.ledger.take_native(claim, cancelled=cancel.is_set)):
+            return _result('fallback', reason, claim.id, unsent=unsent)
+        if cancel.is_set():
+            return _result('pending', 'cancelled', claim.id or None)
+        return _result('pending', reason, claim.id, unsent=unsent)
 
     def _dispatch(self, host, snapshot, package, grant, claim, cancel, ask_permission):
         job = snapshot.job
@@ -354,7 +361,7 @@ class Service:
                 raise Blocked('invalid_response')
             accepted = dict(metadata, report_digest=sha256(reply.text.encode()).hexdigest())
             result = replace(result, receipt_id=claim.id, metadata=accepted)
-            if authorized() and self.ledger.finish(claim, result):
+            if authorized() and self.ledger.finish(claim, result, cancelled=cancel.is_set):
                 return result
             reason = 'authorization_withdrawn'
         except Blocked as error:
@@ -374,7 +381,10 @@ class Service:
         unsent = bool(readiness_reasons) and not metadata['possibly_disclosed']
         reason = readiness_reasons or reason
         if _native(job):
-            won = self.ledger.advance(claim, stage, 'native')
+            won = self.ledger.advance(claim, stage, 'native', cancelled=cancel.is_set)
+            if not won and cancel.is_set():
+                self.ledger.advance(claim, stage, 'interrupted')
+                return _result('pending', 'cancelled', claim.id, metadata)
             return _result('fallback' if won else 'pending', reason, claim.id, metadata, unsent=unsent)
         self.ledger.advance(claim, stage, 'uncertain' if stage == 'submitted' else 'interrupted')
         return _result('unavailable', reason, claim.id, metadata, unsent=unsent)
