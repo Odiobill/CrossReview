@@ -8,7 +8,7 @@ import shutil
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ('.codex-plugin/plugin.json', '.mcp.json', 'launch.py', 'skills/crossreview/SKILL.md',
           'assets/crossreview.svg', 'assets/crossreview-dark.svg')
-MODULES = ('__init__', '__main__', 'acp', 'contracts', 'isolation', 'native_guard', 'mcp', 'provider',
+MODULES = ('__init__', '__main__', 'acp', 'changes', 'contracts', 'isolation', 'native_guard', 'mcp', 'provider',
            'quota', 'receipts', 'repository', 'screen', 'service', 'snapshot', 'state', 'verdicts',
            'vault_paths', 'vault_contract', 'vault_catalog', 'vault_notes', 'vault_search', 'vault_index', 'vault')
 

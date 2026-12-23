@@ -18,7 +18,7 @@ class Repo:
     head: str
 
 
-def git(root: Path, *args: str) -> bytes:
+def git(root: Path, *args: str, inventory_limit: int | None = None) -> bytes:
     """Use Git plumbing with ambient Git configuration and overrides removed."""
     env = {
         'PATH': os.defpath,
@@ -33,13 +33,31 @@ def git(root: Path, *args: str) -> bytes:
     }
     if args and args[0] in ('diff', 'show', 'log', 'diff-tree', 'diff-index', 'diff-files'):
         args = (args[0], '--no-ext-diff', '--no-textconv', *args[1:])
+    command = ['git', '-C', str(root), '-c', 'core.hooksPath=/dev/null',
+               '-c', 'diff.external=', '-c', 'core.fsmonitor=false',
+               '-c', 'protocol.allow=never', *args]
     try:
-        return subprocess.check_output(
-            ['git', '-C', str(root), '-c', 'core.hooksPath=/dev/null',
-             '-c', 'diff.external=', '-c', 'core.fsmonitor=false',
-             '-c', 'protocol.allow=never', *args],
-            env=env, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
+        if inventory_limit is None:
+            return subprocess.check_output(command, env=env, stdin=subprocess.DEVNULL,
+                                           stderr=subprocess.DEVNULL)
+        # Only for NUL-delimited inventories and presence probes. A warning (e.g.
+        # unreadable directories) can accompany exit 0. Treat any line as unsafe.
+        if args[0] == 'check-ignore' or '--ignored' in args:
+            del env['GIT_LITERAL_PATHSPECS']
+        with subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
+            data = proc.stdout.read(inventory_limit + 1)
+            if len(data) > inventory_limit:
+                proc.kill()
+                raise Blocked('snapshot_too_large')
+            status = proc.wait()
+            if args[0] in ('check-ignore', 'config'):
+                if status == 1 and not data:
+                    return b''
+                raise Blocked('ignored_path' if args[0] == 'check-ignore' else 'unsupported_excludes')
+            if status or b'\n' in data or (data and not data.endswith(b'\0')):
+                raise Blocked('incomplete_inventory')
+            return data
     except (OSError, subprocess.CalledProcessError) as exc:
         raise Blocked('repository-unavailable') from exc
 

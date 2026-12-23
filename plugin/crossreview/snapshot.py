@@ -1,7 +1,7 @@
 """Freeze explicitly selected Git and worktree material before disclosure."""
 
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 import difflib
 import hashlib
 import json
@@ -10,7 +10,7 @@ from pathlib import PurePosixPath
 import re
 import stat
 
-from .contracts import Assignment, Blocked
+from .contracts import Assignment, Blocked, read_fields
 from .repository import Repo, git, resolve
 
 
@@ -71,16 +71,18 @@ def _parent(repo: Repo, name: str):
         os.close(directory)
 
 
-def _read(repo: Repo, name: str, missing: bool = False) -> tuple[bytes, str] | None:
+def _read(repo: Repo, name: str, missing: bool = False, *,
+          limit: int | None = None) -> tuple[bytes, str] | None:
+    limit = MAX_BYTES if limit is None else limit
     try:
         with _parent(repo, name) as (directory, leaf):
             descriptor = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
             with os.fdopen(descriptor, 'rb') as stream:
                 info = os.fstat(stream.fileno())
-                if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_BYTES:
+                if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
                     raise Blocked('unsupported_file')
-                contents = stream.read(MAX_BYTES + 1)
-                if len(contents) > MAX_BYTES:
+                contents = stream.read(limit + 1)
+                if len(contents) > limit:
                     raise Blocked('snapshot_too_large')
                 return contents, '100755' if info.st_mode & stat.S_IXUSR else '100644'
     except FileNotFoundError as exc:
@@ -95,9 +97,10 @@ def _revision(repo: Repo, ref: str) -> str:
     return git(repo.root, 'rev-parse', '--verify', '--end-of-options', ref + '^{commit}').decode('ascii').strip()
 
 
-def _tree(repo: Repo, revision: str) -> dict[str, tuple[str, str]]:
+def _tree(repo: Repo, revision: str, *, inventory_limit: int | None = None) -> dict[str, tuple[str, str]]:
     result = {}
-    for record in git(repo.root, 'ls-tree', '-r', '-z', revision).split(b'\0'):
+    options = {} if inventory_limit is None else dict(inventory_limit=inventory_limit)
+    for record in git(repo.root, 'ls-tree', '-r', '-z', revision, **options).split(b'\0'):
         if record:
             metadata, name = record.split(b'\t', 1)
             mode, _, oid = metadata.decode('ascii').split()
@@ -156,8 +159,15 @@ def _matches_blob(repo: Repo, name: str, expected: tuple[str, str]) -> bool:
                 if not stat.S_ISREG(info.st_mode):
                     raise Blocked('unsupported_file')
                 digest.update(f'blob {info.st_size}\0'.encode())
-                for chunk in iter(lambda: stream.read(65536), b''):
+                remaining = info.st_size
+                while remaining:
+                    chunk = stream.read(min(65536, remaining))
+                    if not chunk:
+                        return False
                     digest.update(chunk)
+                    remaining -= len(chunk)
+                if stream.read(1):
+                    return False
         else:
             return False
     return digest.hexdigest() == oid
@@ -298,7 +308,7 @@ def freeze(repo: Repo, job: Assignment) -> Snapshot:
     if total + len(diff) + len(metadata) > MAX_BYTES:
         raise Blocked('snapshot_too_large')
     digest = hashlib.sha256()
-    for item in (json.dumps(asdict(job), sort_keys=True).encode(), base, head, repo.key, repo.worktree_id,
+    for item in (json.dumps(read_fields(job), sort_keys=True).encode(), base, head, repo.key, repo.worktree_id,
                  json.dumps(modes, sort_keys=True).encode(), json.dumps(before_modes, sort_keys=True).encode(), bytes(diff), metadata):
         value = item if isinstance(item, bytes) else str(item).encode()
         digest.update(len(value).to_bytes(8, 'big') + value)

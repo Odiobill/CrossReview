@@ -9,7 +9,7 @@ from threading import Event, Lock, Thread
 from time import monotonic
 
 from .acp import AskPermission, PersonalProvider, doctor_version
-from .contracts import Assignment, Blocked, Host, Json, Outcome, REVIEW_KINDS
+from .contracts import Assignment, Blocked, Host, Json, Outcome, REVIEW_KINDS, validate_implementation
 from .isolation import ConfinementCheck, LaunchAuthorization
 from .provider import (MODEL, PERSONAL_VERSION, PROVIDER, RUNTIME_GUIDANCE,
                        ProviderNotReady, ProviderStatus, blockers,
@@ -225,6 +225,14 @@ class Service:
 
     def execute(self, host: Host, job: Assignment, ask: Ask, cancel: Event, *,
                 ask_permission: AskPermission | None = None) -> Outcome:
+        try:
+            validate_implementation(job)
+        except Blocked as error:
+            return _result('unavailable', error.code)
+        if job.kind == 'implement':
+            if host.local_only or host.role not in (None, 'main'):
+                return _result('unavailable', 'restricted_controller')
+            return _result('unavailable', 'implementation_unavailable')
         if host.local_only or host.role == 'child' or (job.kind == 'delegate' and job.origin != 'user'):
             return _result('unavailable', 'restricted_controller')
         if cancel.is_set():

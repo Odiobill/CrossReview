@@ -1,4 +1,5 @@
 """Synthetic offline assignment fixtures."""
+from dataclasses import replace
 from pathlib import Path
 
 from crossreview.contracts import Assignment, Host, Json, parse
@@ -29,3 +30,13 @@ def wire(kind: str) -> Json:
 def case(kind: str) -> Assignment:
     return parse('delegate' if kind == 'delegate' else 'review', wire(kind),
                  Host(Path('/repo'), 'request-1', 'main', False))
+
+
+def edit_wire() -> Json:
+    return dict(kind='implement', origin='user', target_mode='working', purpose='Update file',
+                deliverable='Edited text', criteria=['Check the result'], task_id='task-1',
+                write_paths=['file.txt'])
+
+
+def implementation(**overrides) -> Assignment:
+    return replace(parse('delegate', edit_wire(), Host(Path('/repo'), None, 'main', False)), **overrides)
