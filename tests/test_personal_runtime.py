@@ -1,6 +1,7 @@
 """Synthetic personal CLI, profile and socket in an offline outer namespace."""
 
 from contextlib import contextmanager
+import errno
 import fcntl
 import json
 import os
@@ -164,9 +165,42 @@ class PersonalRuntimeTests(SyntheticRuntime):
         with self.peer() as provider, self.assertRaisesRegex(RuntimeError, 'cancel'):
             with provider.sandbox(package(), self.dest, lambda: True) as process:
                 self.assertEqual(process.stdout.readline().strip(), b'["rates.py"]')
+                (process.staging / 'profile').chmod(0)
                 raise RuntimeError('cancel')
         self.assertFalse(process.staging.exists())
         self.assertTrue((self.home / 'checkout').exists())
+
+    def test_cleanup_removes_restricted_profile_and_cache(self):
+        target = self.home / 'external'
+        target.mkdir()
+        (target / 'marker').write_text('preserve')
+        target.chmod(0o500)
+        self.addCleanup(target.chmod, 0o700)
+        for name in ('profile', 'profile/cache/nested'):
+            for mode in (0, 0o600):
+                with self.subTest(name=name, mode=oct(mode)):
+                    with isolation._staging(personal=True) as root:
+                        cache = root / 'profile/cache/nested'
+                        cache.mkdir(parents=True)
+                        (cache / 'marker').touch()
+                        (cache / 'alias').symlink_to(target)
+                        (root / name).chmod(mode)
+                    self.assertFalse(root.exists())
+                    self.assertEqual(target.stat().st_mode & 0o777, 0o500)
+                    self.assertEqual((target / 'marker').read_text(), 'preserve')
+
+    def test_restricted_cache_cleanup_preserves_original_exception(self):
+        failure = ValueError('synthetic failure')
+        with self.assertRaises(ValueError) as raised:
+            with isolation._staging(personal=True) as root:
+                cache = root / 'profile/cache'
+                cache.mkdir()
+                (cache / 'marker').touch()
+                cache.chmod(0)
+                (root / 'profile').chmod(0o600)
+                raise failure
+        self.assertIs(raised.exception, failure)
+        self.assertFalse(root.exists())
 
     def test_system_file_refusals(self):
         def refused():
@@ -300,20 +334,24 @@ with patch.object(tempfile, 'mkdtemp', return_value=str(root)):
     try:
         with isolation._staging(personal=True) as staged:
             print('staged')
+            (staged / 'nested').chmod(int(sys.argv[2]))
             isolation._check_profile_mounts(staged)
     except Blocked as error:
         print(error.code)
 gc.collect()
 """
-        result = subprocess.run(['/usr/bin/bwrap', '--unshare-net', '--die-with-parent',
-                                 '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc',
-                                 '--tmpfs', '/tmp', '--perms', '0700', '--dir', root,
-                                 '--bind', source, root / 'nested', sys.executable, '-B', '-c', probe, root],
-                                capture_output=True, text=True, timeout=5)
-        self.assertTrue(marker.exists(), result.stderr)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.splitlines(), ['staged', 'unsafe_personal_runtime'])
-        self.assertEqual(marker.read_text(), 'preserve')
+        for mode in (0o700, 0):
+            with self.subTest(mode=oct(mode)):
+                result = subprocess.run(['/usr/bin/bwrap', '--unshare-net', '--die-with-parent',
+                                         '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc',
+                                         '--tmpfs', '/tmp', '--perms', '0700', '--dir', root,
+                                         '--bind', source, root / 'nested', sys.executable, '-B', '-c',
+                                         probe, root, str(mode)], capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.splitlines(), ['staged', 'unsafe_personal_runtime'])
+                self.assertEqual(source.stat().st_mode & 0o777, mode)
+                source.chmod(0o700)
+                self.assertEqual(marker.read_text(), 'preserve')
 
     def test_profile_creation_collision_preserves_existing_directory(self):
         with tempfile.TemporaryDirectory(dir='/tmp') as root:
@@ -336,13 +374,39 @@ gc.collect()
                     self.addCleanup(shutil.rmtree, saved, ignore_errors=True)
                     target.mkdir(mode=0o700)
                     (target / 'marker').write_text('preserve')
+                    target.chmod(0o500)
                     return False
 
                 with self.assertRaises(Blocked):
                     with provider.sandbox(package(), self.dest, replace):
                         self.fail('unexpected launch')
                 self.addCleanup(shutil.rmtree, roots[0], ignore_errors=True)
-                self.assertTrue((roots[0] / name / 'marker').exists())
+                target = roots[0] / name
+                self.addCleanup(target.chmod, 0o700)
+                self.assertEqual(target.stat().st_mode & 0o777, 0o500)
+                self.assertEqual((target / 'marker').read_text(), 'preserve')
+
+    def test_cleanup_under_descriptor_exhaustion_fails_closed(self):
+        before = set(os.listdir('/proc/self/fd'))
+        limits = resource.getrlimit(resource.RLIMIT_NOFILE)
+        try:
+            with self.assertRaisesRegex(Blocked, 'unsafe_personal_runtime') as raised:
+                with isolation._staging(personal=True) as root:
+                    self.addCleanup(shutil.rmtree, root)
+                    cache = root / 'profile/cache'
+                    cache.mkdir()
+                    (cache / 'marker').touch()
+                    cache.chmod(0)
+                    # Leave room for the profile and cache, but not the mount check.
+                    with open(os.devnull), open(os.devnull) as second:
+                        soft = second.fileno() + 1
+                    resource.setrlimit(resource.RLIMIT_NOFILE, (soft, limits[1]))
+        finally:
+            resource.setrlimit(resource.RLIMIT_NOFILE, limits)
+        cache.chmod(0o700)
+        self.assertEqual(raised.exception.__cause__.errno, errno.EMFILE)
+        self.assertEqual(set(os.listdir('/proc/self/fd')), before)
+        self.assertTrue((cache / 'marker').exists())
 
     def test_missing_mount_information_blocks_profile(self):
         original = Path.open

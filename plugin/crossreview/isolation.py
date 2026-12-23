@@ -221,11 +221,26 @@ def _mount_id(fd: int) -> int:
     raise Blocked('unsafe_personal_runtime')
 
 
+def _open_cleanup_directory(parent: int, name: str, info: os.stat_result, mount: int) -> int:
+    if info.st_mode & stat.S_IRUSR:
+        return os.open(name, _DIRECTORY, dir_fd=parent)
+    # O_PATH can pin an unreadable directory, but cannot itself be fchmod'd.
+    pinned = os.open(name, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    try:
+        if not os.path.samestat(info, os.fstat(pinned)) or _mount_id(pinned) != mount:
+            raise Blocked('unsafe_personal_runtime')
+        path = f'/proc/self/fd/{pinned}'
+        os.chmod(path, 0o700)
+        return os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    finally:
+        os.close(pinned)
+
+
 def _empty_directory(fd: int, mount: int, profile: int | None = None) -> None:
     if _mount_id(fd) != mount:
         raise Blocked('unsafe_personal_runtime')
-    # Anonymous project materialization leaves read-only directories.
-    if not os.fstat(fd).st_mode & stat.S_IWUSR:
+    # Read-only projects and private CLI caches may lack write or search access.
+    if os.fstat(fd).st_mode & stat.S_IRWXU != stat.S_IRWXU:
         os.fchmod(fd, 0o700)
     for name in os.listdir(fd):
         info = os.stat(name, dir_fd=fd, follow_symlinks=False)
@@ -234,7 +249,7 @@ def _empty_directory(fd: int, mount: int, profile: int | None = None) -> None:
             continue
         if name == 'profile' and profile is not None and not os.path.samestat(info, os.fstat(profile)):
             raise Blocked('unsafe_personal_runtime')
-        child = os.open(name, _DIRECTORY, dir_fd=fd)
+        child = _open_cleanup_directory(fd, name, info, mount)
         try:
             if not os.path.samestat(info, os.fstat(child)):
                 raise Blocked('unsafe_personal_runtime')
