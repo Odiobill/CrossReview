@@ -127,7 +127,9 @@ The acceptance suite uses synthetic repositories and a simulated provider. A pas
 
 The synthetic tests exercise ACP server version `1.6.1`, the default mode and the requested model. Run the suite inside a network-disabled namespace with only loopback to include the personal runtime tests. The tests skip those launches when the outer namespace or Bubblewrap is unavailable.
 
-1. Obtain separate authorization for a signed-in compatibility trial in an empty workspace. Verify the trusted installation, profile paths and permissions, desktop bus mapping, Bubblewrap descriptor bindings, DNS and certificate requirements.
+The [empty signed-in session trial](docs/validation/2026-12-23-empty-acp-session.md) succeeded on one Linux machine using a disposable CLI profile. It sent no model prompt. The tested mapping still needs integration and verification.
+
+1. Adapt the gated runtime to the tested disposable profile and system file layout. Verify isolation offline and keep the release gate closed.
 2. With separate authorization, try one screened synthetic assignment. Check the actual server version, sign-in, session model, mode, thinking level when exposed, tool permissions and any evidence of paid fallback.
 3. Review the evidence and make a separate release decision before considering real code. Require a fresh consent scope for the first live release.
 
