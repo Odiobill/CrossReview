@@ -67,12 +67,14 @@ DESCRIPTIONS = dict(review='Request an independent review of a specific revision
                            'With repository consent, Antigravity gets native worktree and profile access.',
                     delegate='Explicitly requested read-only investigation or draft. '
                              'Requires consent for native worktree and profile access. No local fallback.',
-                    manage='Enable via the repository consent form, disable, inspect status or run anonymous diagnostics. '
+                    manage='Enable reviews or implementation via repository consent forms, disable implementation '
+                           'or all access, inspect status or run anonymous diagnostics. '
                            'Only status and doctor accept refresh_quota for a user-requested Google quota check.',
                     vault='Recall and maintain local personal knowledge. Use exact note filenames with lowercase .md suffix, for example staging.md.')
 TOOLS = dict(schemas(), manage=dict(type='object', additionalProperties=False,
              required=['action'], properties=dict(
-                 action={'enum': ['status', 'enable', 'disable', 'doctor']},
+                 action={'enum': ['status', 'enable', 'disable', 'doctor',
+                                  'enable_implementation', 'disable_implementation']},
                  refresh_quota=dict(type='boolean', default=False))), vault=SCHEMA)
 
 
@@ -112,7 +114,7 @@ def _host(meta):
             raise ValueError
         role = turn.get('role')
         local = turn.get('local_only', False)
-        if role not in (None, 'main', 'child') or type(local) is not bool:
+        if ('role' in turn and role not in ('main', 'child')) or type(local) is not bool:
             raise ValueError
         interactive = turn.get('interactive', True) is True and not turn.get('noninteractive')
         return Host(path.resolve(strict=True), request, role, local), interactive
@@ -124,15 +126,29 @@ def _enrollment_message(challenge: Challenge) -> str:
     dest = challenge.dest
     sign_in = ('your existing desktop sign-in even if you switch accounts later'
                if dest.account_key is None else f'the configured account {json.dumps(dest.account_key)}')
-    return f"""Enable CrossReview for this repository?
+    title = 'Enable CrossReview for this repository?'
+    scope = ('Independent reviews and explicit read-only delegation across all linked worktrees on this machine, '
+             'including future changes. CrossReview asks for read-only work.')
+    duration = 'until revoked with `$crossreview disable`.'
+    if 'implementation' in challenge.scopes:
+        combined = 'review' in challenge.scopes
+        title = ('Enable CrossReview reviews, investigation and implementation?' if combined else
+                 'Add implementation permission for this repository?')
+        scope = ('Allow independent reviews, read-only investigation and implementation.' if combined else
+                 'Reviews and read-only investigation are already enabled. Add implementation.')
+        scope += (' Permission covers all linked worktrees on this machine. You choose which tasks or plans '
+                  'to delegate. Antigravity can run local commands and edit the actual checkout. '
+                  'Edits can remain after an interruption.')
+        duration = 'until disabled. Use disable_implementation to revoke editing or disable to revoke all access.'
+    return f"""{title}
 
 Project · {json.dumps(challenge.project)} and current worktree {json.dumps(challenge.target)}
 Destination · Google through Antigravity, requested model {dest.model}, using {sign_in}.
-Scope · Independent reviews and explicit read-only delegation across all linked worktrees on this machine, including future changes. CrossReview asks for read-only work. The CLI's own permissions determine what it can do.
+Scope · {scope} The CLI's own permissions determine what it can do.
 Access · Antigravity uses your existing CLI profile and the full worktree, including unchanged, untracked and ignored data. Antigravity can follow project instructions, run hooks and commands, and modify files. Actions the CLI already allows can run without asking you.
 Sharing · Prompt filters can miss secrets and do not limit native access. Google may receive and retain project and task data beyond the selection. Desktop bus and network access may reach other services.
 Usage · Uses plan quota. CrossReview requests paid fallback off. The account and billing limits are unverified and charges are possible.
-Duration · until revoked with `$crossreview disable`. Previously disclosed material cannot be recalled.
+Duration · {duration} Previously disclosed material cannot be recalled.
 
 Enable · Decline"""
 
@@ -255,7 +271,8 @@ class _Call:
                 raise Blocked('invalid_arguments')
             data = service.manage(host, args['action'], self.ask, refresh_quota=args.get('refresh_quota', False),
                                   ask_quota=self.ask_quota, cancel=self.cancel)
-            failed = args['action'] == 'enable' and data['grant'] != 'enabled'
+            failed = ((args['action'] == 'enable' and data['grant'] != 'enabled')
+                      or (args['action'] == 'enable_implementation' and data['implementation_grant'] != 'enabled'))
         else:
             job = parse(name, args, host)
             outcome = service.execute(host, job, self.ask, self.cancel, ask_permission=self.ask_permission)

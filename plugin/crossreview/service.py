@@ -13,13 +13,13 @@ from .contracts import Assignment, Blocked, Host, Json, Outcome, REVIEW_KINDS
 from .isolation import ConfinementCheck, LaunchAuthorization
 from .provider import (MODEL, PERSONAL_VERSION, PROVIDER, RUNTIME_GUIDANCE,
                        ProviderNotReady, ProviderStatus, blockers,
-                       consent_destination, readiness, require_ready)
+                       consent_destination, personal_destination, readiness, require_ready)
 from .quota import read_quota
 from .receipts import Ledger
 from .repository import registered, resolve
 from .screen import prepare
 from .snapshot import freeze
-from .state import Challenge, Store
+from .state import Challenge, Grant, Store
 from .verdicts import assess
 
 Ask = Callable[[Challenge], str]
@@ -96,16 +96,27 @@ class Service:
         challenge = self.store.begin(repo.key, dest, assignment, manual)
         if challenge is None:
             return self.store.status(repo.key, dest)
+        return self._enroll(host, repo, challenge, ask, cancel)
+
+    def _authorize_edit(self, host, repo, dest, assignment, ask, cancel, manual=False) -> Grant:
+        if host.local_only or host.role not in (None, 'main'):
+            raise Blocked('restricted_controller')
+        challenge = self.store.begin(repo.key, dest, assignment, manual, implementation=True)
+        if challenge is None:
+            return self.store.edit_status(repo.key, dest)
+        return self._enroll(host, repo, challenge, ask, cancel)
+
+    def _enroll(self, host, repo, challenge, ask, cancel):
         answer = 'cancel'
         try:
             choice = 'cancel' if cancel.is_set() else ask(
                 replace(challenge, project=str(host.primary), target=str(repo.root)))
-            if choice == 'decline':
+            if choice == 'decline' and 'implementation' not in challenge.scopes:
                 answer = 'decline'
-            elif (choice == 'accept' and not cancel.is_set()
+            elif (choice in ('accept', 'decline') and not cancel.is_set()
                   and resolve(host.primary, repo.worktree_id) == repo
-                  and require_ready(self.inspect()) == dest):
-                answer = 'accept'
+                  and require_ready(self.inspect()) == challenge.dest):
+                answer = choice
         finally:
             grant = self.store.decide(challenge, answer, cancel)
         if choice == 'cancel':
@@ -159,30 +170,34 @@ class Service:
                ask_quota: Callable[[], str] | None = None, cancel: Event | None = None) -> Json:
         if type(refresh_quota) is not bool or (refresh_quota and action not in ('status', 'doctor')):
             raise Blocked('invalid_arguments')
-        if action not in ('status', 'enable', 'disable', 'doctor'):
+        if action not in ('status', 'enable', 'disable', 'doctor', 'enable_implementation', 'disable_implementation'):
             raise Blocked('invalid_action')
         repo = resolve(host.primary, None)
-        if action == 'enable':
+        enabling = action in ('enable', 'enable_implementation')
+        if enabling:
             self._check_vault(repo)
-        if action == 'disable':
-            self.store.disable(repo.key)
-            status = ProviderStatus(PROVIDER, None, None, None, None, ('offline_disable',))
+            if host.local_only or host.role not in (None, 'main'):
+                raise Blocked('restricted_controller')
+        if action in ('disable', 'disable_implementation'):
+            disable = self.store.disable if action == 'disable' else self.store.disable_implementation
+            disable(repo.key)
+            status = ProviderStatus(PROVIDER, None, None, None, None, ('offline_disable',),
+                                    personal=action == 'disable_implementation')
         else:
             status = self.inspect()
-        if action == 'enable':
-            if host.local_only or host.role == 'child':
-                raise Blocked('restricted_controller')
-            dest = require_ready(status)
-            self._authorize(host, repo, dest, 'manual', ask, cancel or Event(), True)
+        if enabling:
+            authorize = self._authorize_edit if action == 'enable_implementation' else self._authorize
+            authorize(host, repo, require_ready(status), 'manual', ask, cancel or Event(), True)
         if status.personal or status.account_key:
             decision = self.store.status(repo.key, consent_destination(status)).decision
         else:
             decision = self.store.offline_status(repo.key)
+        edit = self.store.edit_status(repo.key, personal_destination())
         recent = self.ledger.recent(repo.key)
         result = dict(repository=str(repo.common), worktree=str(repo.root), worktree_id=repo.worktree_id,
                       registered={key: str(path) for key, path in registered(host.primary).items()},
                       account=None if status.personal else status.account_key,
-                      destination=PROVIDER, model=MODEL, grant=decision,
+                      destination=PROVIDER, model=MODEL, grant=decision, implementation_grant=edit.decision,
                       reasons=blockers(status), recent=[dict(id=r.id, state=r.state, route=r.route)
                                                        for index, r in enumerate(recent)
                                                        if index < 10 or r.route is None])

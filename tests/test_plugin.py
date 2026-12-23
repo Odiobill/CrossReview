@@ -155,7 +155,8 @@ class PluginTests(unittest.TestCase):
                 self.assertIn(phrase, guidance)
             tools = {item['name']: item for item in next(item['result']['tools'] for item in reply if item.get('id') == 2)}
             self.assertEqual(set(tools), {'review', 'delegate', 'manage', 'vault'})
-            self.assertEqual(set(tools['manage']['inputSchema']['properties']['action']['enum']), {'enable', 'disable', 'status', 'doctor'})
+            self.assertEqual(set(tools['manage']['inputSchema']['properties']['action']['enum']),
+                             {'enable', 'disable', 'status', 'doctor', 'enable_implementation', 'disable_implementation'})
             refresh = tools['manage']['inputSchema']['properties'].get('refresh_quota')
             self.assertEqual(refresh, dict(type='boolean', default=False))
             vault = tools['vault']

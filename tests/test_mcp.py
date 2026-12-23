@@ -503,6 +503,72 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(self.provider.prompt_count, 0)
         self.service.read_quota.assert_not_called()
 
+    def test_implementation_actions_and_boundary(self):
+        self.provider.status = personal_status()
+        self.init()
+        self.send(id=1, method='tools/list')
+        tools = {t['name']: t['inputSchema'] for t in self.read()['result']['tools']}
+        for action in ('enable_implementation', 'disable_implementation'):
+            self.assertIn(action, tools['manage']['properties']['action']['enum'])
+            for extra in (dict(enable=True), dict(implementation_grant='enabled'),
+                          dict(refresh_quota=False), dict(refresh_quota=True)):
+                self.call(2, 'manage', action=action, **extra)
+                self.assertEqual(self.result(2)['reason'], 'invalid_arguments')
+        metadata = self.meta
+        for changes in (dict(local_only=True), dict(role='child'), dict(role='forged'),
+                        dict(role=None), dict(workspaces={'/one': {}, '/two': {}})):
+            self.meta = dict(metadata, **changes)
+            self.call(3, 'manage', action='enable_implementation')
+            self.assertTrue(self.read()['result']['isError'])
+        self.assertFalse(self.forms)
+        self.service.read_quota.assert_not_called()
+
+    def test_implementation_forms(self):
+        self.provider.status = personal_status()
+        self.init()
+        for combined in (True, False):
+            self.call(1, 'manage', action='enable_implementation')
+            form = self.read()
+            params = form['params']
+            schema = params['requestedSchema']
+            self.assertEqual(schema['required'], ['enable'])
+            self.assertIs(schema['properties']['enable']['default'], False)
+            message = params['message']
+            root = next(iter(self.meta['workspaces']))
+            for phrase in (root, 'worktree', 'linked worktrees', 'Google', 'Antigravity',
+                           'requested model gemini-4-neon-high', 'sign-in', 'switch', 'existing CLI profile',
+                           'full worktree', 'retain', 'commands', 'edit', 'quota', 'charges are possible',
+                           'paid fallback off', 'until disabled', 'interruption', 'choose', 'implementation'):
+                self.assertIn(phrase, message)
+            if combined:
+                self.assertIn('reviews', message)
+                self.assertIn('investigation', message)
+            else:
+                self.assertIn('already enabled', message)
+            self.send(id=form['id'], result=dict(action='accept', content=dict(enable=True)))
+            data = self.result(1)
+            self.assertEqual((data['grant'], data['implementation_grant']), ('enabled', 'enabled'))
+            self.meta['role'] = 'main'
+            self.call(2, 'manage', action='disable_implementation')
+            data = self.result(2)
+            self.assertEqual((data['grant'], data['implementation_grant']), ('enabled', 'disabled'))
+        self.assertEqual(len(self.forms), 2)
+        self.service.read_quota.assert_not_called()
+
+    def test_implementation_decline_and_forgery(self):
+        self.provider.status = personal_status()
+        self.init()
+        self.call(1, 'manage', action='enable')
+        self.send(id=self.read()['id'], result=dict(action='accept', content=dict(enable=True)))
+        self.assertEqual(self.result(1)['implementation_grant'], 'missing')
+        for answer in (dict(enable=False), dict(enable=1), dict(enable=True, edit=True)):
+            self.call(2, 'manage', action='enable_implementation')
+            self.send(id=self.read()['id'], result=dict(action='accept', content=answer))
+            result = self.read()['result']
+            self.assertTrue(result['isError'])
+            data = result['structuredContent']
+            self.assertEqual((data['grant'], data['implementation_grant']), ('enabled', 'declined'))
+
     def test_personal_consent(self):
         self.provider.status = personal_status()
         self.init()
