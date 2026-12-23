@@ -50,6 +50,62 @@ class ACPTest(unittest.TestCase):
             peer.stdin.close()
             peer.stdout.close()
 
+    def test_phase_transition(self):
+        for mode in ("drift", "partial", "fragment_drift", "sent", "index"):
+            with self.subTest(mode=mode):
+                events = []
+                send = _Transport.send
+                write = os.write
+
+                def sending(transport, message, **kwargs):
+                    if message.get("method") == "session/prompt":
+                        events.append("writing")
+                    return send(transport, message, **kwargs)
+
+                def writing(fd, data):
+                    if mode in ("partial", "fragment_drift") and "writing" in events:
+                        if "fragment" in events:
+                            if mode == "partial":
+                                raise BrokenPipeError()
+                            return write(fd, data)
+                        events.append("fragment")
+                        return write(fd, data[:8])
+                    return write(fd, data)
+
+                def authorized():
+                    if "sent" in events:
+                        return "index" not in events
+                    if mode == "fragment_drift":
+                        return "fragment" not in events
+                    return mode != "drift" or "writing" not in events
+
+                def decide(*_):
+                    events.append("form")
+                    if mode == "index":
+                        events.append("index")
+                    return "accept"
+
+                steps = [permission(10, dict(toolCallId="run", title="Run tests"), allow=True)]
+
+                def turn():
+                    return self.execute(script(steps), account=None, authorized=authorized,
+                                        on_sent=lambda: events.append("sent"), ask_permission=decide)
+
+                with patch.object(_Transport, "send", sending), patch("os.write", writing):
+                    if mode == "sent":
+                        self.assertEqual(turn().text, "done")
+                    else:
+                        reason = "acp_transport_failed" if mode == "partial" else "authorization_withdrawn"
+                        with self.assertRaisesRegex(Blocked, reason):
+                            turn()
+                if mode in ("sent", "index"):
+                    self.assertEqual(events.count('sent'), 1)
+                    self.assertEqual(events[:3], ["writing", "sent", "form"])
+                else:
+                    self.assertNotIn("sent", events)
+                    self.assertNotIn("form", events)
+                    self.assertEqual("fragment" in events, mode in ("partial", "fragment_drift"))
+
     def test_personal_session_contract(self):
         for mode in ("normal", "paid_off", "pre:split", "untrusted_content"):
             with self.subTest(mode=mode):

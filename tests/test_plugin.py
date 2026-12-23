@@ -129,7 +129,7 @@ class PluginTests(unittest.TestCase):
             self.assertEqual({p.relative_to(first).as_posix() for p in first.rglob('*') if p.is_file()}, {
                 'assets/crossreview.svg', 'assets/crossreview-dark.svg',
                 manifest, '.mcp.json', 'launch.py', 'skills/crossreview/SKILL.md',
-                *('crossreview/' + name + '.py' for name in ('__init__', '__main__', 'acp', 'changes', 'contracts', 'isolation', 'native_guard', 'mcp', 'provider', 'quota', 'receipts', 'repository', 'screen', 'service', 'snapshot', 'state', 'verdicts', 'vault_paths', 'vault_contract', 'vault_catalog', 'vault_notes', 'vault_search', 'vault_index', 'vault')),
+                *('crossreview/' + name + '.py' for name in ('__init__', '__main__', 'acp', 'changes', 'contracts', 'implementation', 'isolation', 'native_guard', 'mcp', 'provider', 'quota', 'receipts', 'repository', 'screen', 'service', 'snapshot', 'state', 'verdicts', 'vault_paths', 'vault_contract', 'vault_catalog', 'vault_notes', 'vault_search', 'vault_index', 'vault')),
             })
             unrelated = root / 'unrelated'
             unrelated.mkdir()

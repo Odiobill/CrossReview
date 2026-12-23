@@ -8,6 +8,7 @@ import shutil
 from threading import Event, Lock, Thread
 from time import monotonic
 
+from . import implementation
 from .acp import AskPermission, PersonalProvider, doctor_version
 from .contracts import Assignment, Blocked, Host, Json, Outcome, REVIEW_KINDS, validate_implementation
 from .isolation import ConfinementCheck, LaunchAuthorization
@@ -78,6 +79,8 @@ def _watch(process, current):
 
 
 class Service:
+    _watch = staticmethod(_watch)
+
     def __init__(self, store: Store, provider=None):
         self.store = store
         self.ledger = Ledger(store)
@@ -238,7 +241,7 @@ class Service:
         if job.kind == 'implement':
             if host.local_only or host.role not in (None, 'main'):
                 return _result('unavailable', 'restricted_controller')
-            return _result('unavailable', 'implementation_unavailable')
+            return implementation.execute(self, host, job, ask, cancel, ask_permission)
         if host.local_only or host.role == 'child' or (job.kind == 'delegate' and job.origin != 'user'):
             return _result('unavailable', 'restricted_controller')
         if cancel.is_set():

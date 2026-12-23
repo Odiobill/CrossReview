@@ -3,7 +3,7 @@
 import json
 from typing import TYPE_CHECKING
 
-from .contracts import Assignment, Finding, Outcome
+from .contracts import Assignment, Blocked, Finding, Outcome, implementation_path
 
 if TYPE_CHECKING:
     from .acp import Reply
@@ -81,6 +81,43 @@ def _array(value):
     if not isinstance(value, list) or len(value) > 1000:
         raise ValueError('invalid array')
     return value
+
+
+def implementation_report(reply: 'Reply') -> dict:
+    """Validate the peer's bounded report independently of local observation."""
+    def text(value):
+        _text(value).encode('utf-8')  # reject unpaired JSON surrogates
+        return value
+
+    try:
+        if (reply.status != 'end_turn' or not isinstance(reply.text, str)
+                or len(reply.text.encode('utf-8')) > 1024 * 1024):
+            raise ValueError
+        data = json.loads(reply.text, object_pairs_hook=_object)
+        _keys(data, ('kind', 'status', 'summary', 'changed_paths', 'checks', 'limitations'))
+        if data['kind'] != 'implement' or data['status'] not in ('changed', 'unchanged', 'partial'):
+            raise ValueError
+        text(data['summary'])
+        paths = _array(data['changed_paths'])
+        for path in paths:
+            implementation_path(text(path))
+        if len(set(paths)) != len(paths):
+            raise ValueError
+        for limitation in _array(data['limitations']):
+            text(limitation)
+        checks = _array(data['checks'])
+        explain = not checks or data['status'] == 'partial'
+        for check in checks:
+            _keys(check, ('command', 'outcome'))
+            text(check['command'])
+            if check['outcome'] not in ('passed', 'failed', 'not_run'):
+                raise ValueError
+            explain |= check['outcome'] == 'not_run'
+        if explain and not data['limitations']:
+            raise Blocked('missing_explanation')
+        return data
+    except (ValueError, RecursionError) as exc:
+        raise Blocked('invalid_report') from exc
 
 
 def assess(job: Assignment, reply: 'Reply', references=None) -> Outcome:

@@ -72,13 +72,17 @@ class _Transport:
         if len(data) > MAX_FRAME:
             raise Blocked('acp_oversized')
         try:
+            first = True
             while data:
                 self._wait(self.input, select.POLLOUT)
-                if before_write:
+                if before_write and (first or len(data) == 1):
                     before_write()
+                # After a short write, hold the frame delimiter for a final
+                # authorization check without rescanning for every pipe chunk.
+                chunk = data[:-1] if before_write and not first and len(data) > 1 else data
                 try:
-                    data = data[os.write(self.input, data):]
-                    before_write = None
+                    data = data[os.write(self.input, chunk):]
+                    first = False
                 except BlockingIOError:
                     continue
         except OSError as exc:
@@ -390,7 +394,8 @@ def _session_selection(session: Json, model: str) -> set[str]:
 def run_turn(process: SessionProcess, destination: Destination, package: Package,
              authorized: Callable[[], bool], mark_submitted: Callable[[], bool],
              timeout_s: float = 300, *, heartbeat: Callable[[], bool] | None = None,
-             ask_permission: AskPermission | None = None) -> Reply:
+             ask_permission: AskPermission | None = None,
+             on_sent: Callable[[], None] | None = None) -> Reply:
     transport = _Transport(process, time.monotonic() + min(timeout_s, 300))
     _authorization(authorized)
     transport.send({'id': 1, 'method': 'initialize', 'params': {'protocolVersion': 1,
@@ -435,6 +440,13 @@ def run_turn(process: SessionProcess, destination: Destination, package: Package
                 raise Blocked('acp_malformed')
             _authorization(authorized)
 
+    def before_prompt() -> None:
+        check_pending()
+        _authorization(authorized)
+        # Revalidation itself may take time. Drain new compatibility evidence.
+        check_pending()
+        transport.remaining()
+
     _authorization(authorized)
     if personal:
         check_pending()
@@ -443,7 +455,9 @@ def run_turn(process: SessionProcess, destination: Destination, package: Package
     _authorization(authorized)
     transport.send({'id': 3, 'method': 'session/prompt', 'params': {'sessionId': session_id,
                     'prompt': [{'type': 'text', 'text': prompt}]}},
-                   before_write=check_pending if personal else None)
+                   before_write=before_prompt if personal else None)
+    if on_sent:
+        on_sent()
     chunks = []
     size = 0
     calls: dict[str, Json] = {}

@@ -5,10 +5,11 @@ from threading import Event
 import unittest
 
 from crossreview.contracts import Blocked, Host, REVIEW_KINDS, parse
+from crossreview.provider import personal_status
 from crossreview.service import Service
 from crossreview.state import Store
 from tests.cases import case, edit_wire, implementation, wire
-from tests.fakes import Provider
+from tests.fakes import Decisions, Provider
 from tests.repos import make_repo
 
 
@@ -70,7 +71,12 @@ class ImplementContractTests(unittest.TestCase):
             host = replace(self.host, primary=make_repo(Path(temp) / 'repo'))
             provider = Provider()
             service = Service(Store(Path(temp) / 'private/state'), provider)
-            result = service.execute(host, implementation(), self.fail, Event())
+            provider.status = personal_status()
+            self.assertEqual(service.manage(host, 'enable', Decisions('accept'))['grant'], 'enabled')
+            ask = Decisions('decline')
+            result = service.execute(host, implementation(), ask, Event())
+            self.assertEqual(ask.forms[0].scopes, ('implementation',))
+            self.assertIn('declined', result.limitations)
             self.assertEqual((result.state, result.route), ('unavailable', 'none'))
             for job in (implementation(external_only=False), implementation(criteria=()),
                         implementation(write_paths=('../bad',)), implementation(origin='workflow'),
