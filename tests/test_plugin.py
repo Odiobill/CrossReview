@@ -24,7 +24,7 @@ class PluginTests(unittest.TestCase):
             source_version = json.loads(source.read_text())['version']
             self.assertEqual(manifest['name'], 'crossreview')
             self.assertEqual(manifest['version'], source_version)
-            self.assertEqual(manifest['version'], '0.1.6')
+            self.assertEqual(manifest['version'], '0.1.7')
             self.assertIn('personal', manifest['description'].lower())
             self.assertIn('consent', manifest['interface']['longDescription'].lower())
             self.assertRegex(source_version, r'\A(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}\Z')
@@ -64,6 +64,23 @@ class PluginTests(unittest.TestCase):
                          (stage / 'skills/crossreview/SKILL.md').read_text(), readme):
             for term in ('consent', 'repository', 'default'):
                 self.assertIn(term, document.lower())
+
+    def test_delegated_review_routing(self):
+        stage = build(Path(self.enterContext(tempfile.TemporaryDirectory())) / 'plugin')
+        skill = (stage / 'skills/crossreview/SKILL.md').read_text()
+        readme = (Path(__file__).resolve().parents[1] / 'README.md').read_text()
+        self.assertIn('fresh native Codex reviewer', skill)
+        self.assertLess(skill.index('fresh native Codex reviewer'), skill.index('use `review`'))
+        for term in ('task specification and quality', 'fixes of delegated work',
+                     'branch review including mixed', 'uncertain authorship',
+                     'external-only', 'leave the gate open', 'reviewed range', 'reviewer count',
+                     'unrelated workflow gates, use `review`', 'one task or a named plan',
+                     'preimages', 'independently', 'write_paths', 'include_existing', 'task_id'):
+            self.assertIn(term, skill.lower())
+        for document in (skill, readme):
+            for action in ('enable', 'disable', 'enable_implementation', 'disable_implementation',
+                           'status', 'doctor', 'status with quota', 'doctor with quota'):
+                self.assertIn('`$crossreview ' + action + '`', document)
 
     def test_vault_guidance(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -503,6 +503,16 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(self.provider.prompt_count, 0)
         self.service.read_quota.assert_not_called()
 
+    def test_implementation_discovery(self):
+        self.init()
+        self.send(id=1, method='tools/list')
+        descriptions = {t['name']: t['description'] for t in self.read()['result']['tools']}
+        for term in ('kind=implement', 'kind=delegate', 'consent', 'no local fallback'):
+            self.assertIn(term, descriptions['delegate'].lower())
+        for term in ('named plan', 'fresh native Codex reviewer', 'preimages', 'independently',
+                     'implementation_grant', 'task_id', 'write_paths', 'include_existing'):
+            self.assertIn(term, self.instructions)
+
     def test_implementation_actions_and_boundary(self):
         self.provider.status = personal_status()
         self.init()

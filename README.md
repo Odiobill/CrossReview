@@ -10,8 +10,8 @@
 
 CrossReview is a Linux plugin for Codex. Keep procedures, project decisions and preferences in a Git-backed Markdown vault, then recall them from a fresh session. The files are ordinary Markdown that you can edit in Obsidian or your favorite editor.
 
-> **Local personal release candidate · 0.1.6**
-> Request an independent Antigravity review or delegate a read-only investigation. External use defaults off for each local repository. Diagnostics and the optional vault work locally. Stock Codex Desktop and CLI live validation of this build is pending.
+> **Local personal release candidate · 0.1.7**
+> This unreleased build adds explicit Antigravity edits for one task or named plan alongside independent reviews and read-only delegation. External use defaults off per local repository. Existing review grants do not enable editing. Diagnostics and the optional vault work locally. Stock Codex Desktop and CLI live validation is pending.
 
 ## Install in Codex
 
@@ -67,9 +67,11 @@ In stock Codex, ask for `$crossreview status` in your project. When eligible, as
 
 | Request | What happens |
 | --- | --- |
-| `$crossreview enable` | Requests consent for native access to this repository and its linked worktrees. |
+| `$crossreview enable` | Requests consent for reviews and read-only delegation in this repository and its linked worktrees. |
+| `$crossreview enable_implementation` | Requests editing consent. If review access is missing, one default-off form covers both permissions. |
+| `$crossreview disable_implementation` | Revokes editing across the repository offline, cancels pending editing forms and stops active writable turns. Reviews and read-only delegation stay enabled if previously approved. |
 | `$crossreview disable` | Revokes grants across the repository and all linked worktrees, even while signed out. |
-| `$crossreview status` | Shows the repository, worktrees, grant, requested model and readiness. It checks for `agy` without starting it. |
+| `$crossreview status` | Shows the repository, worktrees, both grants, recent receipts, requested model and readiness. It checks for `agy` without starting it. |
 | `$crossreview doctor` | Reports `diagnostic_isolation` for the optional version check. When possible, it starts an anonymous, sandboxed CLI offline for a bounded version check with no project prompt. |
 | `$crossreview status with quota` or `$crossreview doctor with quota` | Asks for separate consent each time. Approval runs `agy usage --json` with the existing sign-in. This can contact Google and update local logs or cache. It sends no project prompt. |
 
@@ -87,7 +89,7 @@ Doctor reports `version_check.state` as `verified`, `unavailable` for a missing 
 
 ### Personal approval and its limits
 
-Native access requires a fresh, default-off Codex form for this repository and its linked worktrees. The new `personal-v3` grant covers independent reviews and explicitly requested read-only delegation to Google through Antigravity until disabled. Previous grants cannot authorize this scope. Separate clones and model changes require fresh consent.
+Native access requires a fresh, default-off Codex form for this repository and its linked worktrees. The `personal-v3` grant covers independent reviews and explicitly requested read-only delegation to Google through Antigravity until disabled. Editing requires that grant and a separate editing grant. Status and doctor show `grant` and `implementation_grant` separately from readiness. Declining an editing upgrade preserves existing review access. Explicitly request enrollment to reconsider after declining or disabling. Separate clones and model changes require fresh consent.
 
 Antigravity opens the selected worktree using the existing CLI profile, desktop sign-in, project instructions, hooks and permissions. It can read unchanged, untracked and ignored files, run commands, modify files and contact other services. Read-only describes the requested work. Treat data accessible to the CLI as potentially shared with Google from launch. Filters can miss secrets, Google may retain data and disabling cannot recall it. CrossReview excludes the vault repository from assignments. Native access still follows the CLI’s filesystem permissions.
 
@@ -98,6 +100,22 @@ The CLI uses the current sign-in, including after an account switch. CrossReview
 ### Request a second opinion
 
 Ask “Review my working changes independently.” If `review` returns `fallback` with `route=native`, Codex may arrange **one independent local review** of those changes. The route itself completes no review. A repeat marked `pending` authorizes no extra review. Ask “Review these changes only through Antigravity” for an external-only review or “Delegate a read-only investigation to Antigravity” for `delegate`. These requests require an external result. Two user requests can match on worktree, assignment kind, target mode and selected paths (including named artifacts). If either lacks a stable client request ID, the later request can remain `pending` even after a change of purpose or revision. Report that state and avoid automatic retries.
+
+### Delegate edits to Antigravity
+
+Ask “Have Antigravity implement free shipping above €50 in `src/shipping.py` and add tests in `tests/test_shipping.py` for totals below, at and above €50.” This selects one task. “Implement this” stays local. A request for a suggested patch is read-only.
+
+To cover a plan, ask “Delegate implementation of the Checkout plan to Antigravity in this checkout, including its shipping tests.” Codex announces each task, checkout, files and checks. It can split the work into sequential tasks and ordinary follow-up fixes within the same scope without asking again. Stop delegation at any time. It ends on completion, withdrawal, material scope change or loss of the conversation context. A plan file alone cannot restart it. Repository consent remains until disabled. Each provider permission request still needs its own **Allow once** decision.
+
+Edits appear directly in the selected checkout. Avoid other writers, reviews or Git operations during a handoff. CrossReview permits one cooperating writer per checkout. A supported unrelated README edit can stay. Staged, unstaged or untracked changes in assigned files pause work, even if an earlier plan task made them or a staged change was undone on disk. Inspect the listed paths. To proceed, explicitly say “Include my current edits to `src/shipping.py` in this task” or resolve those changes yourself first. You can include specific paths for a named plan in advance.
+
+Codex keeps the starting contents and modes locally and sends a screened brief with the assigned files and selected context. It keeps unrelated edits and vault notes out of the brief. There is no automatic knowledge transfer. Native CLI access still extends beyond the brief. The assignment permits scoped edits and local tests. It forbids staging, commits, publishing and dependency installation. If another file is needed, Antigravity should stop and identify it.
+
+A `reported` result can include skipped checks. Codex compares the files, including new ones, with their starting state, checks that earlier changes survived and runs independent checks. It also verifies any claim that no change was needed. Required independent reviews covering delegated edits go directly to a fresh native Codex reviewer, including fixes and mixed final branches. If that conflicts with an external-only requirement or no independent native reviewer is available, the gate stays open.
+
+**Recovery.** If the session stops after writing a file, changes may remain. Pause dependent work. Ask for `$crossreview status`, locate the recent `implement` receipt for that checkout and inspect the files. For the shipping example, compare both the calculation and test file with their starting contents. Check staged and unstaged diffs separately and read any untracked files. A duplicate returns the original receipt without replaying the report. Persistent receipts omit file contents, prompts, diffs, command output and report text. A lost session can lose the comparison. Resolve unexpected edits or uncertain ownership before deciding how to continue. CrossReview never rolls changes back, retries automatically or switches implementers.
+
+**Checkout limits.** Writable turns scan and hash files across the checkout several times. Large checkouts can be slow. The scan limits changed and selected material to 10,000 paths and 64 MiB, including relevant earlier versions. Selected text is limited to 2 MiB per file and the screened prompt to 32 MiB. A symlink, hard-linked file, submodule, nested repository, sparse index entry or repository setting for `core.excludesFile` can block editing even outside the assignment. Ignored additions are unsupported. Changed ignore rules can prevent a complete comparison. The observations show net visible changes. They cannot establish authorship, detect temporary edits undone between scans or account for ignored outputs, outside files or external side effects.
 
 ## Privacy and removal
 
@@ -125,6 +143,8 @@ python3 -B tools/acceptance.py digest
 The acceptance suite uses synthetic repositories and a simulated provider. A passing run does not establish live provider or Desktop UI readiness. For a separate local marketplace build, run `python3 -B tools/build_plugin.py --marketplace-out dist/local` with a fresh destination. The generated developer marketplace uses the name `crossreview-local`.
 
 ### Native validation
+
+Writable delegation has only offline synthetic coverage. Release requires separately authorized tests with synthetic repositories in stock Codex Desktop and CLI demonstrating consent, a real edit, independent verification and recovery. The earlier live trials below covered review and read-only work.
 
 Run the native launch tests inside a network-disabled namespace. The offline suite uses synthetic ACP peers to check server version `1.6.1`, default mode, the requested model, usage updates and one-time permissions. The native candidate uses the selected checkout as both process and session working directory. Working-change selection compares Git index metadata and hashes raw candidate files when needed. Unrecognized index layouts or unmerged entries stop with `unsupported_index`. Submodule checks compare the recorded commit and checked-out HEAD. A changed gitlink or HEAD is unsupported, and edits inside a submodule at the same HEAD are outside the parent review. Untracked prompt inputs require explicit selection. Screening applies to selected material and cannot restrict what the CLI accesses.
 

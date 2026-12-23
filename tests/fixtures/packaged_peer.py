@@ -1,5 +1,7 @@
 """One synthetic native ACP process per assignment."""
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 from acp_peer import receive, result, send
@@ -9,6 +11,12 @@ def record(event):
     with (Path.home() / 'events').open('a') as log:
         print(event, file=log)
 
+
+if sys.argv[1:] == ['usage', '--json']:
+    bucket = dict(id='gemini-weekly', window='weekly', remaining_fraction=0.75)
+    data = dict(groups=[dict(name='Gemini', buckets=[bucket])])
+    print(json.dumps(dict(status='SUCCESS', command=dict(name='usage', data=data))))
+    raise SystemExit
 
 record('launch')
 request = receive()
@@ -22,7 +30,25 @@ request = receive()
 assert request['method'] == 'session/prompt'
 record('submission')
 prompt = json.dumps(request['params']['prompt'])
-if 'Investigate the label' in prompt:
+if 'Implement free shipping above EUR 50' in prompt:
+    assert 'unrelated work' not in prompt
+    Path('shipping.py').write_text('def free(total): return total > 50\n')
+    Path('test_shipping.py').write_text(
+        'from shipping import free\nassert not free(49) and not free(50) and free(51)\n')
+    send(id=42, method='session/request_permission', params=dict(
+        sessionId='session', options=[dict(kind='allow_once', optionId='once')],
+        toolCall=dict(toolCallId='run', title='Run python3 -B test_shipping.py')))
+    answer = receive()
+    assert answer['id'] == 42 and answer['result']['outcome'] == dict(outcome='selected', optionId='once')
+    record('allow_once')
+    subprocess.run([sys.executable, '-B', 'test_shipping.py'], check=True)
+    body = dict(kind='implement', status='changed', summary='Implemented free shipping above EUR 50.',
+                changed_paths=['shipping.py', 'test_shipping.py'],
+                checks=[dict(command='python3 -B test_shipping.py', outcome='passed')], limitations=[])
+elif 'Write shipping notes' in prompt:
+    Path('shipping.txt').write_text('Free above EUR 50\n')
+    raise SystemExit
+elif 'Investigate the label' in prompt:
     label = Path('label.txt').read_text().strip()
     assert label not in prompt
     body = dict(kind='delegate', text=label, sources=['label.txt'], limitations=[])
