@@ -34,6 +34,18 @@ def reserve_until_exit(path, repo, grant, job, pipe):
             os._exit(0)  # Simulate loss before launch, without cleanup.
 
 
+def revoke_then_exit(path, repo, grant, job, release):
+    store = Store(path)
+    ledger = Ledger(store)
+    with ledger.writer(repo):
+        owner = ledger.claim_edit(grant, repo, job, PACKAGE, 'before')
+        store.disable_implementation(repo.key)
+        if ledger.lookup_edit(repo, job).state != 'revoked':
+            raise AssertionError('live edit was not revoked')
+        if release:
+            ledger.release(owner)
+
+
 class EditReceiptTests(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(TemporaryDirectory()))
@@ -167,6 +179,23 @@ class EditReceiptTests(unittest.TestCase):
                     self.assertFalse(self.ledger.external_active(con, self.repo.key))
                 refused = self.ledger.claim_edit(old_grant, self.repo, self.job, PACKAGE, 'before')
                 self.assertEqual((refused.state, refused.owner), ('revoked', False))
+
+    def test_revoked_owner_exit_preserves_only_released_disposition(self):
+        for release, expected in ((True, 'revoked'), (False, 'interrupted')):
+            with self.subTest(release=release):
+                job = replace(self.job, task_id=expected)
+                process = mp.Process(target=revoke_then_exit,
+                                     args=(self.store.path, self.repo, self.grant, job, release))
+                process.start()
+                process.join(12)
+                self.assertEqual(process.exitcode, 0)
+                self.grant = self.enable()
+                duplicate = self.ledger.lookup_edit(self.repo, job)
+                status = Service(self.store, Provider()).manage(self.host, 'status', self.fail)
+                item = next(row for row in status['recent'] if row['id'] == duplicate.id)
+                self.assertEqual((duplicate.state, item['state']), (expected, expected))
+                self.assertFalse(duplicate.owner)
+                self.assertTrue(item['possible_changes'])
 
     def test_edit_cannot_use_read_only_reservation(self):
         read = self.store.status(self.repo.key, personal_destination())

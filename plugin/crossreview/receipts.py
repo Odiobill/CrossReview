@@ -138,6 +138,9 @@ class Ledger:
     def _recover(self, con, row):
         if row['state'] not in ('reserved', 'submitted', 'revoked'):
             return row['state']
+        # A released edit is final even after its controller exits normally.
+        if row['state'] == 'revoked' and row['edit_generation'] is not None and row['token'] is None:
+            return 'revoked'
         grant = Grant(row['repo'], Destination(row['provider'], row['account'], row['model']),
                       'enabled', row['generation'], row['edit_generation'])
         if row['process'] != json.dumps(_process(row['pid'])):
