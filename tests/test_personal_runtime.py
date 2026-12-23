@@ -144,6 +144,53 @@ class PersonalRuntimeTests(SyntheticRuntime):
         self.bus.touch()
         refused(self.candidate())
 
+    def test_staging_alias_refused_before_project_write(self):
+        target = self.profile / 'tmp'
+        target.mkdir()
+        alias = self.home / 'scratch'
+        alias.symlink_to(target)
+        materialize = isolation.materialize
+
+        def guard(view, directory):
+            if view.files and directory.resolve().is_relative_to(self.profile):
+                self.fail('screened project staged under writable profile')
+            return materialize(view, directory)
+
+        for tmp in (target, alias):
+            with (self.subTest(tmp=tmp), self.peer() as provider, patch.dict(os.environ, TMPDIR=str(tmp)),
+                  patch.object(tempfile, 'tempdir', None), patch.object(isolation, 'materialize', guard),
+                  self.assertRaisesRegex(Blocked, 'unsafe_personal_runtime')):
+                with provider.sandbox(package(), self.dest, self.fail):
+                    self.fail('unexpected launch')
+
+    def test_revocation_during_profile_scan_prevents_launch(self):
+        iterdir = Path.iterdir
+        for after_authorization in (False, True):
+            permitted = True
+            checked = False
+
+            def authorized():
+                nonlocal checked
+                checked = True
+                return permitted
+
+            def revoke_on_scan(path):
+                nonlocal permitted
+                if path == self.profile and checked == after_authorization:
+                    permitted = False
+                return iterdir(path)
+
+            with (self.subTest(after_authorization=after_authorization), self.peer() as provider,
+                  patch.object(Path, 'iterdir', revoke_on_scan)):
+                try:
+                    with provider.sandbox(package(), self.dest, authorized):
+                        self.assertTrue(permitted, 'launched after revocation during profile scan')
+                        self.assertTrue(after_authorization)
+                except Blocked as error:
+                    self.assertEqual(error.code, 'authorization_withdrawn')
+                    self.assertFalse(permitted)
+                self.assertTrue(checked)
+
     def test_runtime_changes_before_launch(self):
         provider = self.candidate()
         with self.cli.open('ab') as stream:

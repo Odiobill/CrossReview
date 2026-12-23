@@ -29,14 +29,15 @@ class ACPTest(unittest.TestCase):
             peer.stdout.close()
 
     def test_personal_session_contract(self):
-        for mode in ("normal", "paid_off", "pre:split"):
+        for mode in ("normal", "paid_off", "pre:split", "untrusted_content"):
             with self.subTest(mode=mode):
                 self.assertEqual(self.execute(mode, account=None).observed_reads, ("a", "b"))
         before = ("no_server", "bad_server", "other_server", "no_version", "old", "digits",
                   "suffix", "session_server", "session_version", "init_paid", "session_paid",
                   "session_settings", "meta_server", "session_effort", "option_paid", "init_option",
-                  "model", "mode_unsafe", "pre:effort_wrong")
-        after = ("mode_change", "update:effort_wrong", "update_paid", "update_server",
+                  "model", "mode_unsafe", "pre:effort_wrong", "nested_paid", "nested_model")
+        after = ("nested_update", "params_paid", "envelope_paid",
+                 "mode_change", "update:effort_wrong", "update_paid", "update_server",
                  "update_model", "malformed_model", "update_nested", "update_config", "update_option_paid")
         for mode in before + after:
             submitted = []

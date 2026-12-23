@@ -51,6 +51,8 @@ def run(mode="normal"):
         "mode_both": {"configOptions": options, "modes": {"currentModeId": "default"}},
     }.get(mode, {"modes": {"currentModeId": "default"}})
     metadata.update({
+        "nested_paid": {"_meta": {"settings": {"useG1Credits": True}}},
+        "nested_model": {"settings": {"_meta": {"models": {"currentModelId": "wrong"}}}},
         "session_effort": {"thought_level": "low"},
         "meta_server": {"_meta": {"agentInfo": dict(info, name="other")}},
         "session_server": {"agentInfo": dict(info, name="other")},
@@ -83,6 +85,9 @@ def run(mode="normal"):
     request = receive()
     assert request["method"] == "session/prompt"
     updates = {
+        "nested_update": {"sessionUpdate": "session_info_update", "_meta": {"settings": {"useG1Credits": True}}},
+        "untrusted_content": {"sessionUpdate": "agent_message_chunk",
+                              "content": {"type": "text", "text": "example", "_meta": {"useG1Credits": True}}},
         "update_paid": {"sessionUpdate": "settings_update", "useG1Credits": True},
         "update_server": {"sessionUpdate": "session_info_update", "agentInfo": dict(info, version="1.6.2")},
         "update_nested": {"sessionUpdate": "session_info_update", "models": {"currentModelId": "wrong"}},
@@ -109,6 +114,12 @@ def run(mode="normal"):
     if phase == "update":
         updates[mode] = {"sessionUpdate": "config_option_update",
                          "configOptions": options + selections[case]}
+    if mode in ("params_paid", "envelope_paid"):
+        meta = {"settings": {"useG1Credits": True}}
+        params = {"sessionId": "session", "update": {"sessionUpdate": "session_info_update"}}
+        if mode == "params_paid":
+            params["_meta"] = meta
+        send(method="session/update", params=params, _meta=meta if mode == "envelope_paid" else {})
     if mode in updates:
         send(method="session/update", params={"sessionId": "session", "update": updates[mode]})
     if mode == "eof":

@@ -213,9 +213,14 @@ def _personal_evidence(result: Json, *, initialize: bool = False) -> None:
     if initialize and 'agentInfo' not in result:
         raise Blocked('agent_identity_unverified')
     # Absence is unknown. A request to disable fallback is never billing evidence.
-    for source in (result, result.get('settings'), result.get('_meta'), result.get('models'), result.get('modes')):
-        if not isinstance(source, dict):
-            continue
+    # Follow known metadata containers only. Never interpret message text or tool data.
+    pending = [result]
+    while pending:
+        source = pending.pop()
+        for key in ('settings', '_meta', 'models', 'modes', 'agentInfo'):
+            child = source.get(key)
+            if isinstance(child, dict):
+                pending.append(child)
         if 'agentInfo' in source and _agent_version(source) != PERSONAL_VERSION:
             raise Blocked('unsupported_version')
         if 'useG1Credits' in source and source['useG1Credits'] is not False:
@@ -383,6 +388,8 @@ def run_turn(process: SessionProcess, destination: Destination, package: Package
             raise Blocked('acp_malformed')
         update = params['update']
         if personal:
+            _personal_evidence(message)
+            _personal_evidence(params)
             _personal_evidence(update)
         kind = update.get('sessionUpdate')
         if personal and kind == 'current_model_update':

@@ -59,15 +59,19 @@ class _PersonalRuntime:
 
         return tuple(_identity(path.stat()) for path in (binary, self.profile, self.bus))
 
-    def check_profile(self) -> None:
+    def check_profile(self, staging: Path | None = None) -> None:
         # Metadata only, at enrollment and launch, never on the heartbeat path.
+        if staging and staging.resolve(strict=True).is_relative_to(self.profile):
+            raise Blocked('unsafe_personal_runtime')
+        # A bind mount can alias a subtree without sharing a canonical path.
+        staged = staging.stat() if staging else None
         device = self.profile.stat().st_dev
         pending = [self.profile]
         while pending:
             for path in pending.pop().iterdir():
                 entry = path.lstat()
                 if (path.name == '.git' or entry.st_uid != os.getuid()
-                        or entry.st_dev != device):
+                        or entry.st_dev != device or (staged and os.path.samestat(entry, staged))):
                     raise Blocked('unsafe_personal_runtime')
                 if stat.S_ISDIR(entry.st_mode):
                     pending.append(path)
@@ -224,19 +228,17 @@ def _confined(package: Package, binary: Path, args: list[str], authorized: Calla
         raise Blocked('invalid_confinement_check')
     check.consume()
     with _staging() as root:
-        materialize(package, root / 'project')
         with ExitStack() as stack:
             fds = []
             if personal:
-                if root.is_relative_to(personal.profile):
-                    raise Blocked('unsafe_personal_runtime')
                 for source in (binary, personal.profile, personal.bus):
                     fd = os.open(source, os.O_PATH | os.O_NOFOLLOW)
                     stack.callback(os.close, fd)
                     fds.append(fd)
                 if tuple(_identity(os.fstat(fd)) for fd in fds) != expected:
                     raise Blocked('personal_runtime_changed')
-                personal.check_profile()
+                personal.check_profile(root)
+            materialize(package, root / 'project')
             command = _command(_BWRAP, root, binary, args, readonly_mounts, personal_fds=tuple(fds))
             if not authorized():
                 raise Blocked('authorization_withdrawn')
@@ -244,7 +246,6 @@ def _confined(package: Package, binary: Path, args: list[str], authorized: Calla
                 # Bind the checked objects, even if a pathname is replaced during startup.
                 if personal.inspect() != expected:
                     raise Blocked('personal_runtime_changed')
-                personal.check_profile()
                 session = _start(command, root, pass_fds=tuple(fds))
             else:
                 session = _start(command, root)
