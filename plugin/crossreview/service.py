@@ -199,9 +199,15 @@ class Service:
                       registered={key: str(path) for key, path in registered(host.primary).items()},
                       account=None if status.personal else status.account_key,
                       destination=PROVIDER, model=MODEL, grant=decision, implementation_grant=edit.decision,
-                      reasons=blockers(status), recent=[dict(id=r.id, state=r.state, route=r.route)
-                                                       for index, r in enumerate(recent)
-                                                       if index < 10 or r.route is None])
+                      reasons=blockers(status), recent=[])
+        for index, receipt in enumerate(recent):
+            if index >= 10 and receipt.route is not None:
+                continue
+            item = dict(id=receipt.id, state=receipt.state, route=receipt.route)
+            if receipt.kind == 'implement':
+                item.update(kind=receipt.kind, worktree_id=receipt.worktree_id,
+                            possible_changes=receipt.possible_changes)
+            result['recent'].append(item)
         if action == 'doctor':
             root = Path(__file__).resolve().parent.parent
             confinement = ConfinementCheck()
