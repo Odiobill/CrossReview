@@ -10,9 +10,7 @@
 
 CrossReview is a Linux plugin for Codex. Ask Antigravity for an independent review, a read-only investigation or an implementation in your current checkout. Keep project procedures, decisions and preferences in an optional Git-backed Markdown vault you can edit in Obsidian.
 
-> **[CrossReview v0.1.9](docs/releases/0.1.9.md)** · Local release candidate
->
-> Published release · **[CrossReview v0.1.8](https://github.com/Odiobill/CrossReview/releases/tag/v0.1.8)** · [Release notes and upgrades](docs/releases/0.1.8.md)
+> **[CrossReview v0.1.9](https://github.com/Odiobill/CrossReview/releases/tag/v0.1.9)** · [Release notes and upgrades](docs/releases/0.1.9.md)
 >
 > Designed for one developer on a trusted Linux machine. External access defaults off for each local repository. Editing needs separate permission. Antigravity uses your current sign-in and native worktree access. [Review the limits](#personal-approval-and-its-limits) before enabling it.
 
@@ -27,7 +25,7 @@ codex plugin marketplace add Odiobill/CrossReview
 codex plugin add crossreview@crossreview
 ```
 
-To install from an existing checkout, replace the first command with `codex plugin marketplace add /absolute/path/to/CrossReview`. If CrossReview is already installed, [upgrade through the same marketplace](docs/releases/0.1.8.md#upgrade).
+To install from an existing checkout, replace the first command with `codex plugin marketplace add /absolute/path/to/CrossReview`. If CrossReview is already installed, [upgrade through the same marketplace](docs/releases/0.1.9.md#upgrade).
 
 Open a new Codex session in a disposable Git project with at least one commit and ask for `$crossreview doctor`. For external assignments, install the native Linux Antigravity CLI (agy 1.6.1), use its normal desktop sign-in, and make its trusted executable available on PATH. CrossReview recognizes the packaged `/usr/bin/agy` shim with `/usr/lib/antigravity-cli/agy`, or a native executable at a supported path such as `~/.local/bin/agy` or `/usr/local/bin/agy`. Install only one copy of CrossReview per profile.
 
@@ -164,6 +162,8 @@ python3 -B tools/acceptance.py digest
 The offline suite uses synthetic repositories and a simulated provider. It includes a packaged edit and recovery after partial work. See the [personal release checklist](docs/validation/personal-release.md) for stock client evidence, limits and the separate evidence checker. For a separate local marketplace build, run `python3 -B tools/build_plugin.py --marketplace-out dist/local` with a fresh destination. The generated developer marketplace uses the name `crossreview-local`.
 
 ### Native validation
+
+CrossReview 0.1.9 passed [offline checks](docs/validation/0.1.9-offline.md) and [two signed-in Desktop reviews](docs/validation/0.1.9-desktop-live.md) on synthetic shipping changes. The correction review resolved the selected finding. The mixed review required Codex to verify a WebP image and a ZIP archive separately.
 
 The [0.1.8 verification](docs/validation/0.1.8-offline.md) used offline fixtures. In 0.1.7, a [signed-in Desktop trial](docs/validation/2026-12-23-writable-desktop-live.md) completed a writable shipping task with one prompt and no retries. Independent offline tests confirmed the fix. The [stock Codex synthetic checks](docs/validation/2026-12-23-writable-stock-codex.md) covered interactive CLI editing and interruption recovery with a simulated provider. The signed-in CLI trial was deliberately skipped. Recovery after a live interruption remains unverified. These observations apply to the build identified in each report.
 

@@ -61,7 +61,8 @@ class PluginTests(unittest.TestCase):
         readme = (Path(__file__).resolve().parents[1] / 'README.md').read_text()
         release = 'v' + manifest['version']
         notes = f"docs/releases/{manifest['version']}.md"
-        self.assertIn(f'[CrossReview {release}]({notes})', readme)
+        self.assertIn(f'[CrossReview {release}](https://github.com/Odiobill/CrossReview/releases/tag/{release})', readme)
+        self.assertIn(f'({notes}#upgrade)', readme)
         self.assertTrue((Path(__file__).resolve().parents[1] / notes).is_file())
         for document in (manifest['description'], manifest['interface']['longDescription'],
                          (stage / 'skills/crossreview/SKILL.md').read_text(), readme):
