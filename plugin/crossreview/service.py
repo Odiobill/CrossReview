@@ -260,11 +260,18 @@ class Service:
             authorize = self._authorize_edit if action == 'enable_implementation' else self._authorize
             authorize(host, repo, require_ready(status), 'manual', ask, cancel or Event(), True)
         dest = consent_destination(status) if status.personal or status.account_key else None
+        with self.store.transaction() as con:
+            if action in ('status', 'doctor') and self.store.vault_key(con) != repo.key:
+                # Restore prerequisites from expired plan forms before reading either grant.
+                self.plans.invalidate(con, repo.key)
+            decision, edit = self.store.decisions_in_transaction(con, repo.key, dest)
+            profile = self.store.profile_in_transaction(con, repo.key, dest or personal_destination())
         recent = self.ledger.recent(repo.key)
         result = dict(repository=str(repo.common), worktree=str(repo.root), worktree_id=repo.worktree_id,
                       registered={key: str(path) for key, path in registered(host.primary).items()},
                       account=None if status.personal else status.account_key,
-                      destination=PROVIDER, model=MODEL, reasons=blockers(status), recent=[])
+                      destination=PROVIDER, model=MODEL, grant=decision, implementation_grant=edit,
+                      reasons=blockers(status), recent=[], profile=profile)
         for index, receipt in enumerate(recent):
             if index >= 10 and receipt.route is not None:
                 continue
@@ -303,11 +310,6 @@ class Service:
             result.update(mode='personal', session_model=None if status.personal else status.model,
                           readiness=readiness(result['reasons'], result.get('version_check')))
             result['quota'] = self._quota(host, repo, refresh_quota, ask_quota, cancel or Event())
-        # Inspecting active plans restores repository grants held by expired plan forms.
-        with self.store.transaction() as con:
-            decision, edit = self.store.decisions_in_transaction(con, repo.key, dest)
-            profile = self.store.profile_in_transaction(con, repo.key, dest or personal_destination())
-        result.update(grant=decision, implementation_grant=edit, profile=profile)
         return result
 
     def execute(self, host: Host, job: Assignment, ask: Ask, cancel: Event, *,
