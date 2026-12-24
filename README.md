@@ -116,7 +116,20 @@ Codex can also stop a call before it reaches CrossReview. If a workflow moves fr
 
 Antigravity opens the selected worktree using the existing CLI profile, desktop sign-in, project instructions, hooks and permissions. It can read unchanged, untracked and ignored files, run commands, modify files and contact other services. Read-only describes the requested work. Treat data accessible to the CLI as potentially shared with Google from launch. Filters can miss secrets, Google may retain data and disabling cannot recall it. CrossReview excludes the vault repository from assignments. Native access still follows the CLI’s filesystem permissions.
 
-Already permitted actions can run without a prompt. When Antigravity requests permission, Codex shows its complete action details and offers **Allow once** if exactly one such option exists. Missing or ambiguous options, insufficient details, or details exceeding 4,096 formatted characters preclude approval. Declining, cancelling, or an unavailable form grants nothing. The form times out after 90 seconds or at the earlier assignment deadline.
+Already permitted actions can run without a prompt. When Antigravity requests permission, CrossReview requires exactly one **Allow once** option and a fresh approval. Repository and plan consent cannot supply it. The form expires after 90 seconds or at the earlier assignment deadline.
+
+CrossReview sends up to 16,384 formatted characters for an edit or a file diff and 4,096 for other actions. In a long edit, `identicalFields` shows where the diff repeats the exact file text already displayed in the input. If the details are insufficient or too large, CrossReview cancels the action without sending a shortened form.
+
+If an action was blocked, check `metadata.permission_reasons`. A turn can still finish using other actions. The codes describe what CrossReview observed during the turn. They do not establish which action caused an interruption.
+
+| What you see | What to check |
+| --- | --- |
+| `permission_details_too_large` or `permission_details_invalid` | No form was sent for that action. Inspect any partial work before considering a smaller handoff. |
+| `permission_option_missing`, `permission_option_ambiguous` or `permission_options_invalid` | The provider did not offer a usable one-time choice. CrossReview never substitutes lasting approval. |
+| `permission_noninteractive`, `permission_form_unavailable`, `permission_form_error` or `permission_invalid_response` | Check whether the client supports interactive forms and returned a valid answer. |
+| `permission_declined`, `permission_cancelled` or `permission_timeout` | No approval was granted. A client can decline automatically, even if you saw no form. Check the client’s approval settings. |
+
+After an incomplete implementation, [inspect the checkout and receipt](#check-each-handoff) before deciding how to continue. Never assume that cancelling a request undid earlier edits.
 
 The CLI uses the current sign-in, including after an account switch. CrossReview requests model `gemini-4-neon-high` and paid fallback off (`useG1Credits: false`). This setting expresses the request only. Assignments consume quota and charges are possible. Status, doctor and quota readings do not verify the account, session model or billing policy.
 
