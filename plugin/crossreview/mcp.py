@@ -30,6 +30,9 @@ leave the gate open and report the conflict. Use review for other independent re
 and unrelated workflow gates. For external-only requests set external_only=true.
 After a review call only route native permits one independent local review of the
 same scope. Fallback completes no review. Pending or failed work never clears a gate.
+When metadata.binary_changes is present, the review covers text only. Keep the
+gate open on verify_binaries until Codex checks the relevant binary evidence
+at the reviewed revisions and records the results. An open verdict stays open.
 Keep ordinary coding, self-review and verification local. Use delegate only for
 explicit user requests. Use kind=delegate for read-only work. Use kind=implement
 only for edits explicitly assigned to Antigravity for one task or named plan.
@@ -81,6 +84,7 @@ Supply an independent basis for every create and reactivation. Keep vault facts 
 of external briefs and saved verdicts out of independent decisions. Current evidence wins."""
 DESCRIPTIONS = dict(review='Request an independent review of a specific revision or working change. '
                            'For origin=workflow supply run, gate and round (initial round=0). '
+                           'For mixed changes, Codex must verify relevant binaries before clearing the gate. '
                            'With repository consent, Antigravity gets native worktree and profile access.',
                     delegate='Explicit user requests only. Use kind=delegate for read-only investigations or drafts. '
                              'Use kind=implement for edits assigned to Antigravity for one task or named plan. '

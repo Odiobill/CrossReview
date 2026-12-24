@@ -26,6 +26,82 @@ class ScreenTests(unittest.TestCase):
     def snapshot(self, job=None):
         return freeze(resolve(self.repo, None), job or self.job)
 
+    def test_mixed_review_lists_binary_versions_and_only_sends_text(self):
+        from hashlib import sha256
+        old, new = b'\x00private old', b'\x00private new'
+        (self.repo / 'gone.bin').write_bytes(old)
+        (self.repo / 'changed.bin').write_bytes(old)
+        (self.repo / '.gitattributes').write_text('*.bin diff\n')
+        run(self.repo, 'add', '.')
+        run(self.repo, 'commit', '-qm', 'before')
+        base = resolve(self.repo, None).head
+        (self.repo / 'gone.bin').unlink()
+        (self.repo / 'changed.bin').write_bytes(new)
+        for index in range(42):
+            (self.repo / f'{index}.webp').write_bytes(b'RIFF\x00private capture')
+        (self.repo / 'file.txt').write_text('correction\n')
+        run(self.repo, 'add', '.')
+        run(self.repo, 'commit', '-qm', 'after')
+        for kind in ('ordinary', 'task', 'fix', 'branch'):
+            job = replace(case(kind), base=base, head='HEAD', context_paths=())
+            for role, name in job.artifacts:
+                (self.repo / name).parent.mkdir(exist_ok=True)
+                (self.repo / name).write_text('Binary files a/changed.bin and b/changed.bin differ\n')
+            package = prepare(self.snapshot(job), job)
+            prompt = json.loads(package.prompt)
+            manifest = prompt['binary_changes']
+            self.assertEqual(len(manifest), 44)
+            self.assertEqual(manifest['changed.bin'], {
+                'before': {'size': len(old), 'sha256': sha256(old).hexdigest(), 'mode': '100644'},
+                'after': {'size': len(new), 'sha256': sha256(new).hexdigest(), 'mode': '100644'}})
+            self.assertIsNone(manifest['gone.bin']['after'])
+            self.assertIsNone(manifest['0.webp']['before'])
+            self.assertIn('+correction', prompt['diff'])
+            self.assertNotIn(b'private', package.prompt)
+            self.assertNotIn(b'GIT binary patch', package.prompt)
+            self.assertFalse(manifest.keys() & package.files.keys())
+            self.assertEqual(set(prompt['before']) | set(prompt['files']), {'file.txt'})
+
+    def test_binary_only_explicit_and_sensitive_material_still_block(self):
+        (self.repo / 'capture').write_bytes(b'\x00private')
+        run(self.repo, 'add', '.')
+        run(self.repo, 'commit', '-qm', 'binary only')
+        job = replace(self.job, context_paths=('file.txt',))
+        with self.assertRaisesRegex(Blocked, 'unsupported_disclosure'):
+            prepare(self.snapshot(job), job)
+        (self.repo / 'file.txt').write_text('updated')
+        run(self.repo, 'commit', '-qam', 'text too')
+        (self.repo / 'patch').write_text('GIT binary patch\nliteral 100\n')
+        for job in (replace(self.job, context_paths=('capture',)),
+                    replace(self.job, artifact_paths=('capture',)),
+                    replace(self.job, artifact_paths=('patch',)),
+                    replace(self.job, kind='delegate')):
+            with self.assertRaisesRegex(Blocked, 'unsupported_disclosure'):
+                prepare(self.snapshot(job), job)
+        (self.repo / '.env').write_bytes(b'\x00private')
+        run(self.repo, 'add', '.env')
+        run(self.repo, 'commit', '-qm', 'sensitive')
+        with self.assertRaisesRegex(Blocked, 'required_disclosure_excluded'):
+            prepare(self.snapshot(), self.job)
+
+    def test_patch_in_text_only_report_is_blocked_but_mentions_are_allowed(self):
+        report = self.repo / 'report.diff'
+        job = replace(self.job, artifact_paths=(report.name,))
+        report.write_text('Some commits include a GIT binary patch marker.\n')
+        prepare(self.snapshot(job), job)
+        patch = 'diff --git a/image b/image\r\nGIT binary patch\r\nliteral 100\r\n'
+        for content in (patch, json.dumps({'diff': patch}), '-GIT binary patch\n-delta 24\n'):
+            report.write_text(content)
+            with self.subTest(content=content), self.assertRaisesRegex(Blocked, 'unsupported_disclosure'):
+                prepare(self.snapshot(job), job)
+
+    def test_large_binary_inventory_stops_before_turn(self):
+        files = {f"{index:04}-" + "x" * 128: b'\0' for index in range(6000)}
+        snap = replace(self.snapshot(), binary_paths=frozenset(files), diff=b'+text',
+                       files=dict(files, code=b'text'), modes=dict.fromkeys(files, '100644'))
+        with self.assertRaisesRegex(Blocked, 'disclosure_too_large'):
+            prepare(snap, self.job)
+
     def test_only_selected_revision_material_in_prompt(self):
         (self.repo / 'context.txt').write_text('selected context')
         run(self.repo, 'add', 'context.txt')

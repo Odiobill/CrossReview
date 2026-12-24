@@ -233,7 +233,8 @@ class Ledger:
         con.execute("INSERT INTO receipts VALUES (" + ','.join('?' for _ in range(22)) + ")",
                     (identifier, grant.repo, identity, scope, package.digest if package else "",
                      _digest(job.criteria), revision, destination,
-                     json.dumps(sorted(package.files) if package else []), grant.dest.provider,
+                     json.dumps(sorted(package.files.keys() | package.binary_changes.keys()) if package else []),
+                     grant.dest.provider,
                      grant.generation, now, now, 'reserved' if package else 'native', None if package else 'native',
                      grant.dest.account_key, grant.dest.model, os.getpid(),
                      json.dumps(_process(os.getpid())), token if package else None, None, fingerprint))

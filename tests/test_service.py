@@ -41,6 +41,53 @@ class ServiceTests(unittest.TestCase):
     def disable(self):
         self.other.manage(self.host, 'disable', self.ask)
 
+    def add_capture(self):
+        capture = self.repo.root / 'capture.webp'
+        capture.write_bytes(b'RIFF\x00image')
+        run(self.repo.root, 'add', 'capture.webp')
+        return capture
+
+    def test_mixed_approval_requires_local_verification(self):
+        capture = self.add_capture()
+        body = json.loads(self.provider.text)
+        body.update(decision='approve', findings=[])
+        body['dimensions']['conclusion']['decision'] = 'approve'
+        self.provider.text = json.dumps(body)
+        result = self.execute()
+        self.assertEqual((result.state, result.decision), ('complete', 'verify_binaries'))
+        self.assertIn('binary_verification_required', result.limitations)
+        self.assertEqual(result.metadata['binary_changes'][capture.name]['after']['sha256'],
+                         hashlib.sha256(capture.read_bytes()).hexdigest())
+        self.assertEqual(result.details['decision'], 'approve')
+        self.assertEqual(self.execute().state, 'pending')
+        self.assertEqual(self.provider.prompt_count, 1)
+
+    def test_mixed_open_stays_open(self):
+        self.add_capture()
+        result = self.execute()
+        self.assertEqual((result.state, result.decision), ('complete', 'open'))
+        self.assertIn('binary_verification_required', result.limitations)
+        self.assertTrue(result.evidence)
+
+    def test_binary_drift_invalidates_text_review(self):
+        capture = self.add_capture()
+        self.provider.before_return = lambda: capture.write_bytes(b'RIFF\x00different')
+        result = self.execute()
+        self.assertEqual(result.state, 'pending')
+        self.assertIn('inputs_changed', result.limitations)
+        self.assertEqual(self.provider.prompt_count, 1)
+
+    def test_omitted_binary_is_not_text_review_evidence(self):
+        capture = self.add_capture()
+        body = json.loads(self.provider.text)
+        body.update(decision='approve', findings=[])
+        body['dimensions']['conclusion'].update(decision='approve', reference=capture.name)
+        self.provider.text = json.dumps(body)
+        result = self.execute()
+        self.assertEqual(result.state, 'fallback')
+        self.assertIn('contract_mismatch', result.limitations)
+        self.assertEqual(self.provider.prompt_count, 1)
+
     def test_reserved_review(self):
         with self.store.transaction() as con:
             self.store.reserve_vault(con, self.repo.key)

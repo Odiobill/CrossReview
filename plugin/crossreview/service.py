@@ -356,11 +356,17 @@ class Service:
                                   ask_permission=ask_permission)
             if reply.model != grant.dest.model:
                 raise Blocked('model_mismatch')
-            result = assess(job, reply, snapshot.tracked | package.files.keys() | snapshot.before.keys())
+            references = snapshot.tracked | package.files.keys() | snapshot.before.keys()
+            result = assess(job, reply, references - snapshot.binary_paths)
             if result.state != 'complete':
                 reason = ('invalid_response', *result.limitations)
             else:
                 accepted = dict(metadata, report_digest=sha256(reply.text.encode()).hexdigest())
+                if package.binary_changes:
+                    accepted['binary_changes'] = package.binary_changes
+                    result = replace(result,
+                                     decision='verify_binaries' if result.decision == 'approve' else 'open',
+                                     limitations=(*result.limitations, 'binary_verification_required'))
                 result = replace(result, receipt_id=claim.id, metadata=accepted)
                 if authorized() and self.ledger.finish(claim, result, cancelled=cancel.is_set):
                     return result

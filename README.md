@@ -102,6 +102,8 @@ Doctor reports `version_check.state` as `verified`, `unavailable` for a missing 
 
 Native access requires a fresh, default-off Codex form for this repository and its linked worktrees. The `personal-v3` grant covers independent reviews and explicitly requested read-only delegation to Google through Antigravity until disabled. Editing requires that grant and a separate editing grant. Status and doctor show `grant` and `implementation_grant` separately from readiness. Declining an editing upgrade preserves existing review access. Explicitly request enrollment to reconsider after declining or disabling. Separate clones and model changes require fresh consent.
 
+Codex can also stop a call before it reaches CrossReview. If a workflow moves from document reviews to private source changes, be clear about whether the authorization includes sharing source and diffs with Google through Antigravity. A Codex denial at this stage produces no CrossReview receipt. Reviewing code requires no editing grant.
+
 Antigravity opens the selected worktree using the existing CLI profile, desktop sign-in, project instructions, hooks and permissions. It can read unchanged, untracked and ignored files, run commands, modify files and contact other services. Read-only describes the requested work. Treat data accessible to the CLI as potentially shared with Google from launch. Filters can miss secrets, Google may retain data and disabling cannot recall it. CrossReview excludes the vault repository from assignments. Native access still follows the CLI’s filesystem permissions.
 
 Already permitted actions can run without a prompt. When Antigravity requests permission, Codex shows its complete action details and offers **Allow once** if exactly one such option exists. Missing or ambiguous options, insufficient details, or details exceeding 4,096 formatted characters preclude approval. Declining, cancelling, or an unavailable form grants nothing. The form times out after 90 seconds or at the earlier assignment deadline.
@@ -111,6 +113,12 @@ The CLI uses the current sign-in, including after an account switch. CrossReview
 ### Request a second opinion
 
 Ask “Review my working changes independently.” If `review` returns `fallback` with `route=native`, Codex may arrange **one independent local review** of those changes. The route itself completes no review. A repeat marked `pending` authorizes no extra review. Ask “Review these changes only through Antigravity” for an external-only review or “Delegate a read-only investigation to Antigravity” for `delegate`. These requests require an external result. Two user requests can match on worktree, assignment kind, target mode and selected paths (including named artifacts). If either lacks a stable client request ID, the later request can remain `pending` even after a change of purpose or revision. Report that state and avoid automatic retries.
+
+For ordinary, task, fix and branch reviews that mix code with images or other binary changes, the prompt contains text changes and an inventory of changed binaries. Each path includes the size, SHA-256 digest and mode before and after the change, with missing versions marked `null`. Antigravity retains native checkout access. A positive text review returns `verify_binaries`. Codex must check relevant evidence at the reviewed revisions and record results before clearing the gate. A negative review stays `open`.
+
+CrossReview identifies binaries by a NUL in the first 8,000 bytes. The serialized inventory is limited to 1 MiB. Binary-only changes, explicitly supplied binary files, unsupported text encodings and embedded Git binary patches can still prevent an external review. Use ordinary text diffs in review reports. Follow the returned route and never automatically resend a prompt.
+
+Workflow calls require `run`, `gate` and `round` (start at zero). For rechecks, the reviewer receives a JSON template for the selected findings. If the response cannot be validated, `invalid_response` now includes a reason such as `invalid_json` or `contract_mismatch`. The plugin does not turn free-form prose into approval.
 
 ### Delegate edits to Antigravity
 

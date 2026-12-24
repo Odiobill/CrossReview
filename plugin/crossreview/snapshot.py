@@ -40,6 +40,7 @@ class Snapshot:
     modes: dict[str, str]
     before_modes: dict[str, str]
     tracked: frozenset[str]
+    binary_paths: frozenset[str]
 
 
 def _path(name: str) -> tuple[str, ...]:
@@ -258,8 +259,8 @@ def freeze(repo: Repo, job: Assignment) -> Snapshot:
     if len(changed | context | artifacts) > MAX_FILES:
         raise Blocked('snapshot_too_large')
     files, before, material, modes, before_modes = {}, {}, {}, {}, {}
-    diff = bytearray(git(repo.root, 'diff', '--binary', '--full-index', '--no-renames', base, head)
-                     if base and job.target_mode == 'committed' else b'')
+    diff = bytearray()
+    binaries = set()
     total = 0
     for name in sorted(changed | context | artifacts):
         old = _blob(repo, prior, name) if name in changed else None
@@ -280,7 +281,10 @@ def freeze(repo: Repo, job: Assignment) -> Snapshot:
         if name in changed and old != new:
             if old:
                 before[name], before_modes[name] = old
-            if job.target_mode == 'working':
+            # Keep raw bytes in the snapshot for drift checks, outside the review diff.
+            if any(item and b'\0' in item[0][:8000] for item in (old, new)):
+                binaries.add(name)
+            elif job.target_mode == 'working':
                 diff.extend(os.fsencode(f'diff {name}\n'))
                 diff.extend(f"mode {old[1] if old else '-'} -> {new[1] if new else '-'}\n".encode())
                 old_bytes = old[0] if old else b''
@@ -304,6 +308,10 @@ def freeze(repo: Repo, job: Assignment) -> Snapshot:
             total += len(new[0])
         if total + len(diff) > MAX_BYTES:
             raise Blocked('snapshot_too_large')
+    if base and job.target_mode == 'committed' and changed - binaries:
+        # Literal paths, even when attributes would force a binary file to diff as text.
+        paths = sorted(changed - binaries) if binaries else []
+        diff.extend(git(repo.root, 'diff', '--full-index', '--no-renames', base, head, '--', *paths))
     commits = tuple(git(repo.root, 'rev-list', '--reverse', f'{base}..{head}').decode('ascii').split()) if base else ()
     metadata = git(repo.root, 'log', '--format=raw', '--no-patch', f'{base}..{head}') if base else b''
     if total + len(diff) + len(metadata) > MAX_BYTES:
@@ -318,7 +326,7 @@ def freeze(repo: Repo, job: Assignment) -> Snapshot:
             path = os.fsencode(name)
             digest.update(len(path).to_bytes(8, 'big') + path + len(value).to_bytes(8, 'big') + value)
     return Snapshot(repo, job, base, head, files, material, before, bytes(diff), commits, metadata,
-                    digest.hexdigest(), modes, before_modes, frozenset(tracked))
+                    digest.hexdigest(), modes, before_modes, frozenset(tracked), frozenset(binaries))
 
 
 def unchanged(snapshot: Snapshot) -> bool:

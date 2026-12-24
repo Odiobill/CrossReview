@@ -51,7 +51,8 @@ def rubric(job: Assignment) -> str:
                 'Each entry in either array must have exactly id (unique new string), severity '
                 '(critical, major, minor or informational), claim and evidence. Keep questions empty. '
                 'Assess new_breakage independently of prior findings and deferred observations. '
-                'Open that dimension only for new findings and always for critical or major ones. '
+                'A prior open issue can leave new_breakage approved. New critical or major '
+                'findings require new_breakage to be open. '
                 'The overall decision is open if any disposition or new_breakage is open, otherwise '
                 'approve. Return only the completed JSON object.\n' + json.dumps(template))
     dimensions = ', '.join(DIMENSIONS[job.kind])
