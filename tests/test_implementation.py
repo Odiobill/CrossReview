@@ -107,14 +107,13 @@ class ImplementationTests(unittest.TestCase):
         (self.root / 'notes').write_text('unrelated material')
         provider = self.provider
         provider.after_send = lambda: self.path.write_text('shipping above €50')
-        out = self.execute(plan='private plan', purpose='Implement free shipping above €50')
+        out = self.execute(purpose='Implement free shipping above €50')
         self.assertEqual((out.state, out.route, out.decision), ('complete', 'external', 'reported'))
         self.assertEqual(out.details['observation']['changed_paths'], ['file.txt'])
         self.assertEqual(out.details['report'], json.loads(report()))
         self.assertTrue(out.metadata['possibly_disclosed'])
         self.assertTrue(provider.terminated)
         self.assertNotIn(b'unrelated material', provider.package.prompt)
-        self.assertNotIn(b'private plan', provider.package.prompt)
         self.assertEqual(provider.prompt_count, 1)
         recent = self.service.manage(self.host, 'status', self.fail)['recent']
         self.assertEqual((recent[0]['id'], recent[0]['state']), (out.receipt_id, 'complete'))

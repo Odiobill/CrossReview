@@ -13,20 +13,28 @@ import time
 from uuid import uuid4
 
 from .contracts import Assignment, Blocked, Host, Outcome, validate_implementation
+from .plans import Plans
 from .provider import Destination
 from .repository import Repo
-from .screen import Package
+from .screen import Package, screen_metadata
 from .state import Grant, Store, _private
 
-_ROWS = ("SELECT receipts.*, edit_generation, worktree_id FROM receipts "
-         "LEFT JOIN edit_receipts USING(id) ")
+_ROWS = ("SELECT receipts.*, edit_generation, worktree_id, plan_id, task_id, write_paths FROM receipts "
+         "LEFT JOIN edit_receipts USING(id) LEFT JOIN plan_tasks USING(id) ")
+_PAGE = 10
+_ACTIVE_PAGE = 5
 
 
 def _digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
-def _edit_keys(repo, job):
+def _grant(row):
+    dest = Destination(row['provider'], row['account'], row['model'])
+    return Grant(row['repo'], dest, 'enabled', row['generation'], row['edit_generation'])
+
+
+def _edit_keys(con, repo, job):
     validate_implementation(job)
     if job.kind != 'implement' or job.worktree_id not in (None, repo.worktree_id):
         raise Blocked('invalid_implementation')
@@ -34,7 +42,19 @@ def _edit_keys(repo, job):
     fields['worktree_id'] = repo.worktree_id
     for name in ('write_paths', 'include_existing', 'context_paths'):
         fields[name] = sorted(fields[name])
-    return _digest(('implementation-v1', repo.key, job.task_id)), _digest(fields)
+    scope = _digest(fields)
+    legacy = _digest(('implementation-v1', repo.key, job.task_id))
+    # Free-text labels only have meaning for v1 recovery. Issued IDs keep
+    # their own namespace even after the grant has closed.
+    if job.plan is not None and con.execute("SELECT 1 FROM plans WHERE repo=? AND id=?",
+                                            (repo.key, job.plan)).fetchone():
+        # An older client could have used the ID verbatim. Recover an exact
+        # v1 match without treating unrelated v1 tasks as part of this plan.
+        if con.execute("SELECT 1 FROM receipts WHERE repo=? AND identity=? AND scope=?",
+                       (repo.key, legacy, scope)).fetchone():
+            return legacy, scope
+        return _digest(('implementation-plan', repo.key, job.plan, job.task_id)), scope
+    return legacy, scope
 
 
 def _process(pid):
@@ -90,6 +110,7 @@ class Receipt:
 class Ledger:
     def __init__(self, store: Store):
         self.store = store
+        self.plans = Plans(store)
         with store.transaction() as con:
             con.execute("""CREATE TABLE IF NOT EXISTS receipts (
                 id TEXT PRIMARY KEY, repo TEXT, identity TEXT, scope TEXT,
@@ -108,6 +129,11 @@ class Ledger:
             con.execute("""CREATE TABLE IF NOT EXISTS edit_receipts (
                 id TEXT PRIMARY KEY, edit_generation INTEGER NOT NULL, worktree_id TEXT NOT NULL
             )""")
+            con.execute("""CREATE TABLE IF NOT EXISTS plan_tasks (
+                id TEXT PRIMARY KEY, plan_id TEXT NOT NULL, task_id TEXT NOT NULL, write_paths TEXT NOT NULL,
+                UNIQUE(plan_id, task_id)
+            )""")
+            con.execute("CREATE INDEX IF NOT EXISTS task_history ON plan_tasks(plan_id)")
             con.execute("""CREATE TRIGGER IF NOT EXISTS no_edit_fallback
                 BEFORE UPDATE OF state ON receipts
                 WHEN NEW.state='native' AND EXISTS (SELECT 1 FROM edit_receipts WHERE id=OLD.id)
@@ -138,37 +164,49 @@ class Ledger:
 
     def _recover(self, con, row):
         if row['state'] not in ('reserved', 'submitted', 'revoked'):
+            # An edit's outcome can be durable before its owner releases the checkout.
+            if row['token'] and row['process'] != json.dumps(_process(row['pid'])):
+                con.execute("UPDATE receipts SET token=NULL WHERE id=?", (row['id'],))
             return row['state']
         # A released edit is final even after its controller exits normally.
         if row['state'] == 'revoked' and row['edit_generation'] is not None and row['token'] is None:
             return 'revoked'
-        grant = Grant(row['repo'], Destination(row['provider'], row['account'], row['model']),
-                      'enabled', row['generation'], row['edit_generation'])
+        grant = _grant(row)
         if row['process'] != json.dumps(_process(row['pid'])):
             state = 'interrupted'
         elif row['state'] == 'revoked':
             return 'revoked'
-        elif not self.store.current_in_transaction(con, grant):
-            state = 'revoked'
         else:
-            return row['state']
+            if row['plan_id'] is not None:
+                try:
+                    self.plans.require_active(con, row['plan_id'], grant)
+                    return row['state']
+                except Blocked:
+                    pass
+            elif self.store.current_in_transaction(con, grant):
+                return row['state']
+            state = 'revoked'
         # Keep a live revoked owner visible to vault exclusion until release.
         token = row['token'] if state == 'revoked' else None
         con.execute("UPDATE receipts SET state=?, updated=?, token=? WHERE id=?",
                     (state, time.time(), token, row['id']))
         return state
 
+    def _owners(self, con, repo, plan_id=None):
+        condition = "WHERE repo=? AND token IS NOT NULL"
+        args = (repo,)
+        if plan_id is not None:
+            condition += " AND plan_id=?"
+            args += (plan_id,)
+        for row in con.execute(_ROWS + condition, args).fetchall():
+            self._recover(con, row)
+        return con.execute(_ROWS + condition + " LIMIT 1", args).fetchone() is not None
+
     def external_active(self, con: sqlite3.Connection, repo: str) -> bool:
         factory = con.row_factory
         try:
             con.row_factory = sqlite3.Row
-            rows = con.execute(_ROWS + "WHERE repo=? AND token IS NOT NULL "
-                               "AND state IN ('reserved', 'submitted', 'revoked')", (repo,)).fetchall()
-            active = False
-            for row in rows:
-                if self._recover(con, row) in ('reserved', 'submitted', 'revoked'):
-                    active = True
-            return active
+            return self._owners(con, repo)
         finally:
             con.row_factory = factory
 
@@ -254,14 +292,14 @@ class Ledger:
         return Claim(row['id'], self._recover(con, row), row['generation'], False)
 
     def lookup_edit(self, repo: Repo, job: Assignment) -> Claim | None:
-        identity, scope = _edit_keys(repo, job)
         with self.store.transaction() as con:
+            identity, scope = _edit_keys(con, repo, job)
             return self._existing_edit(con, repo, identity, scope)
 
     def claim_edit(self, grant: Grant, repo: Repo, job: Assignment, package: Package,
                    fingerprint: str) -> Claim:
-        identity, scope = _edit_keys(repo, job)
         with self.store.transaction() as con:
+            identity, scope = _edit_keys(con, repo, job)
             prior = self._existing_edit(con, repo, identity, scope)
             if prior is not None:
                 return prior
@@ -270,10 +308,18 @@ class Ledger:
             if (grant.repo != repo.key or grant.edit_generation is None
                     or not self.store.current_in_transaction(con, grant)):
                 return Claim('', 'revoked', grant.generation, False)
+            if job.plan is not None:
+                screen_metadata(job.task_id, 256)
+                for path in job.write_paths:
+                    screen_metadata(path, 4096, path=True)
+                self.plans.require_current(con, repo, job.plan, grant)
             claim = self._insert(con, grant, job, package, fingerprint, identity, scope,
                                  _digest((None, repo.head)), _digest(asdict(grant.dest)))
             con.execute("INSERT INTO edit_receipts VALUES (?, ?, ?)",
                         (claim.id, grant.edit_generation, repo.worktree_id))
+            if job.plan is not None:
+                con.execute("INSERT INTO plan_tasks VALUES (?, ?, ?, ?)",
+                            (claim.id, job.plan, job.task_id, json.dumps(sorted(job.write_paths))))
             return claim
 
     def advance(self, claim: Claim, expected: str, target: str, *,
@@ -289,7 +335,7 @@ class Ledger:
         if not claim.owner or not claim.token:
             return False
         check_cancel = target in ('complete', 'native') and cancelled is not None
-        with self.store.transaction(exclusive=check_cancel) as con:
+        with self.store.transaction(exclusive=check_cancel or target == 'complete') as con:
             con.row_factory = sqlite3.Row
             row = con.execute(_ROWS + "WHERE id=?", (claim.id,)).fetchone()
             if row is None or row['token'] != claim.token or row['generation'] != claim.generation:
@@ -297,10 +343,16 @@ class Ledger:
             state = self._recover(con, row)
             if state != expected and not (state == 'revoked' and target in ('native', 'interrupted')):
                 return False
+            if row['plan_id'] is not None and target in ('submitted', 'complete'):
+                try:
+                    self.plans.require_registered(con, row['plan_id'], _grant(row))
+                except Blocked:
+                    return False
             if check_cancel and cancelled():
                 return False
+            retain = target == 'submitted' or row['edit_generation'] is not None
             cursor = con.execute("UPDATE receipts SET state=?, route=?, updated=?, token=?, report_digest=? WHERE id=?",
-                                 (target, route, time.time(), claim.token if target == 'submitted' else None,
+                                 (target, route, time.time(), claim.token if retain else None,
                                   report_digest, claim.id))
             return cursor.rowcount == 1
 
@@ -325,6 +377,97 @@ class Ledger:
                                  "WHERE id=? AND generation=? AND state=? AND token IS NULL",
                                  (time.time(), claim.id, claim.generation, claim.state))
             return cursor.rowcount == 1
+
+    @contextmanager
+    def _plan_transaction(self, repo):
+        with self.store.transaction() as con:
+            con.row_factory = sqlite3.Row
+            if self.store.vault_key(con) == repo.key:
+                raise Blocked('vault_reserved')
+            yield con, self.plans.invalidate(con, repo.key)
+
+    @staticmethod
+    def _plan(con, repo, plan_id):
+        if not isinstance(plan_id, str) or not plan_id.isascii() or len(plan_id) > 64:
+            raise Blocked('unknown_plan')
+        row = con.execute("SELECT * FROM plans WHERE repo=? AND id=?", (repo.key, plan_id)).fetchone()
+        if row is None:
+            raise Blocked('unknown_plan')
+        return row
+
+    def close_plan(self, repo: Repo, plan_id: str, action: str) -> dict:
+        if action not in ('complete_plan', 'revoke_plan'):
+            raise Blocked('invalid_plan_action')
+        with self._plan_transaction(repo) as (con, edit):
+            row = self._plan(con, repo, plan_id)
+            if row['state'] == 'active':
+                if action == 'complete_plan' and self._owners(con, repo.key, plan_id):
+                    raise Blocked('writer_busy')
+                state = 'completed' if action == 'complete_plan' else 'revoked'
+                con.execute("UPDATE plans SET state=?, closed=? WHERE id=? AND state='active'",
+                            (state, time.time(), plan_id))
+                if state == 'revoked':
+                    self._owners(con, repo.key, plan_id)
+                row = self._plan(con, repo, plan_id)
+            return self.plans.describe(con, repo, row, edit)
+
+    @staticmethod
+    def _anchor(con, repo, plan_id, cursor):
+        # IDs are opaque and immutable. Resolve the page boundary only within
+        # the requested history, so a new reservation cannot shift the page.
+        if cursor is None:
+            return None
+        if not isinstance(cursor, str) or not cursor.isascii() or len(cursor) > 64:
+            raise Blocked('invalid_cursor')
+        if plan_id is None:
+            row = con.execute("SELECT rowid FROM plans WHERE repo=? AND id=?", (repo.key, cursor)).fetchone()
+        else:
+            row = con.execute("SELECT rowid FROM plan_tasks WHERE plan_id=? AND id=?", (plan_id, cursor)).fetchone()
+        if row is None:
+            raise Blocked('invalid_cursor')
+        return row[0]
+
+    def _task(self, con, row, *, compact=False):
+        state = self._recover(con, row)
+        task = dict(task_id=row['task_id'], receipt_id=row['id'], state=state,
+                    created=row['created'], updated=row['updated'])
+        if state != row['state']:
+            task['updated'], = con.execute("SELECT updated FROM receipts WHERE id=?", (row['id'],)).fetchone()
+        if not compact:
+            task['write_paths'] = json.loads(row['write_paths'])
+        return task
+
+    def _summary(self, con, repo, row, edit, *, compact=False):
+        info = self.plans.describe(con, repo, row, edit, compact=compact)
+        latest = con.execute(_ROWS + "WHERE plan_id=? ORDER BY plan_tasks.rowid DESC LIMIT 1",
+                             (row['id'],)).fetchone()
+        info['last_task'] = self._task(con, latest, compact=True) if latest else None
+        return info
+
+    def active_plans(self, repo: Repo) -> dict:
+        with self._plan_transaction(repo) as (con, edit):
+            rows = con.execute("SELECT * FROM plans WHERE repo=? AND state='active' ORDER BY rowid DESC LIMIT ?",
+                               (repo.key, _ACTIVE_PAGE + 1)).fetchall()
+            return dict(active_plans=[self._summary(con, repo, row, edit, compact=True)
+                                      for row in rows[:_ACTIVE_PAGE]],
+                        active_plans_truncated=len(rows) > _ACTIVE_PAGE)
+
+    def plan_status(self, repo: Repo, plan_id: str | None = None, cursor: str | None = None) -> dict:
+        with self._plan_transaction(repo) as (con, edit):
+            if plan_id is None:
+                anchor = self._anchor(con, repo, None, cursor)
+                rows = con.execute("SELECT * FROM plans WHERE repo=? AND (? IS NULL OR rowid<?) "
+                                   "ORDER BY rowid DESC LIMIT ?", (repo.key, anchor, anchor, _PAGE + 1)).fetchall()
+                return dict(plans=[self._summary(con, repo, row, edit) for row in rows[:_PAGE]],
+                            next_cursor=rows[_PAGE - 1]['id'] if len(rows) > _PAGE else None)
+            plan = self._plan(con, repo, plan_id)
+            anchor = self._anchor(con, repo, plan_id, cursor)
+            rows = con.execute(_ROWS + "WHERE plan_id=? AND (? IS NULL OR plan_tasks.rowid<?) "
+                               "ORDER BY plan_tasks.rowid DESC LIMIT ?",
+                               (plan_id, anchor, anchor, _PAGE + 1)).fetchall()
+            return dict(self.plans.describe(con, repo, plan, edit),
+                        tasks=[self._task(con, row) for row in rows[:_PAGE]],
+                        next_cursor=rows[_PAGE - 1]['id'] if len(rows) > _PAGE else None)
 
     def recent(self, repo: str) -> list[Receipt]:
         with self.store.transaction() as con:

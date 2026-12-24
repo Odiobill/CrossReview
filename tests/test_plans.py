@@ -120,3 +120,14 @@ class PlanTests(unittest.TestCase):
         (root / 'file.txt').unlink()
         with store.transaction() as con, self.assertRaises(Blocked):
             plans.require_current(con, repo, plan_id, edit)
+        paused = service.ledger.plan_status(self.repo, plan_id)
+        self.assertEqual((paused['state'], paused['applicable'], paused['reason']),
+                         ('active', False, 'plan_document_unavailable'))
+        (root / 'file.txt').write_text('progress')
+        self.assertTrue(service.ledger.plan_status(self.repo, plan_id)['applicable'])
+
+    def test_unencodable_history_inputs(self):
+        service = Service(Store(self.home / 'private/state'), Provider())
+        for args in (dict(cursor='\ud800'), dict(plan_id='\ud800')):
+            with self.subTest(args=args), self.assertRaises(Blocked):
+                service.ledger.plan_status(self.repo, **args)

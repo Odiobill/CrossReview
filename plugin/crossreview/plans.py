@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from .contracts import Blocked, implementation_path
 from .provider import personal_destination
-from .repository import Repo, checkout_identity, git
+from .repository import Repo, checkout_identity, git, resolve
 from .screen import screen_metadata
 from .state import CONSENT_TIMEOUT, Challenge, Grant, Store
 
@@ -102,6 +102,7 @@ class Plans:
             )""")
             con.execute("CREATE UNIQUE INDEX IF NOT EXISTS active_plan ON plans(repo, name_key) "
                         "WHERE state='active'")
+            con.execute("CREATE INDEX IF NOT EXISTS plan_history ON plans(repo)")
             con.execute("""CREATE TABLE IF NOT EXISTS plan_requests (
                 repo TEXT, request TEXT, name_key TEXT, signature TEXT, state TEXT, plan_id TEXT,
                 binding TEXT, token TEXT, expires REAL, generation INTEGER, edit_generation INTEGER,
@@ -145,6 +146,34 @@ class Plans:
         terms, checkout = con.execute("SELECT terms, target FROM plans WHERE id=?", (plan_id,)).fetchone()
         approved = PlanTarget(**json.loads(checkout))
         approved.require_match(target(repo, PlanTerms(**json.loads(terms))))
+
+    def require_registered(self, con, plan_id: str, grant: Grant) -> None:
+        """Re-resolve the issued target inside a receipt transition."""
+        self.require_active(con, plan_id, grant)
+        raw, = con.execute("SELECT target FROM plans WHERE id=?", (plan_id,)).fetchone()
+        approved = PlanTarget(**json.loads(raw))
+        repo = resolve(Path(approved.root), approved.worktree_id)
+        self.require_current(con, repo, plan_id, grant)
+
+    def describe(self, con, repo: Repo, row, edit: Grant, *, compact=False) -> dict:
+        """Authority and eligibility are separate. Inspect the selected checkout, not the caller's."""
+        terms = json.loads(row['terms'])
+        checkout = json.loads(row['target'])
+        state = row['state']
+        reason = state
+        if state == 'active':
+            try:
+                selected = resolve(repo.root, checkout['worktree_id'])
+                self.require_current(con, selected, row['id'], edit)
+                reason = None
+            except Blocked as exc:
+                reason = exc.code
+        detail = dict(plan_id=row['id'], state=state, created=row['created'], closed=row['closed'],
+                      applicable=reason is None, reason=reason, name=terms['name'])
+        if compact:
+            target_fields = ('root', 'worktree_id', 'ref', 'head')
+            return dict(detail, completion=terms['completion'], target={k: checkout[k] for k in target_fields})
+        return dict(detail, terms=terms, target=checkout)
 
     def begin(self, repo, dest, terms, checkout, project, request_id):
         screen_metadata(request_id, 256)

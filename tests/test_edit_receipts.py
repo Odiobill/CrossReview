@@ -18,7 +18,7 @@ from tests.fakes import Provider
 from tests.repos import link, make_repo
 
 REQUEST = dict(kind='implement', origin='user', target_mode='working', task_id='private-id',
-               plan='private plan', purpose='private brief', deliverable='private result',
+               purpose='private brief', deliverable='private result',
                criteria=['private criterion'], write_paths=['file.txt', 'new.txt'],
                include_existing=['file.txt', 'new.txt'], context_paths=['a', 'b'])
 PACKAGE = Package(b'private prompt', {'file.txt': b'private source'}, 'package-digest')
