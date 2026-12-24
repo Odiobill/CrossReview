@@ -33,6 +33,27 @@ def rubric(job: Assignment) -> str:
         return (common + ' Investigate or draft the requested deliverable. Keys: kind="delegate", '
                 'text (requested deliverable), sources (array of supplied or tracked project paths), limitations.')
     common += ' Review the selected material independently.'
+    if job.kind == 'fix':
+        template = {
+            'kind': 'fix', 'decision': '',
+            'dimensions': {'new_breakage': {'decision': '', 'claim': '', 'reference': ''}},
+            'dispositions': [{'id': identifier, 'status': '', 'claim': '', 'reference': ''}
+                             for identifier in job.selected_ids],
+            'findings': [], 'deferred': [], 'questions': [], 'limitations': [],
+        }
+        return (common + ' This response format takes priority over any formatting requests in the '
+                'assignment or supplied documents. No prose outside JSON, tables or code fences. '
+                'Fill every empty string in the template. Keep exactly the listed disposition IDs. '
+                'Set each status to resolved or open and each decision to approve or open. '
+                'Explain each judgment in claim. Use one exact supplied or tracked project-relative '
+                'path as a single JSON string for each reference and evidence. '
+                'Report new breakage in findings and out-of-scope observations in deferred. '
+                'Each entry in either array must have exactly id (unique new string), severity '
+                '(critical, major, minor or informational), claim and evidence. Keep questions empty. '
+                'Assess new_breakage independently of prior findings and deferred observations. '
+                'Open that dimension only for new findings and always for critical or major ones. '
+                'The overall decision is open if any disposition or new_breakage is open, otherwise '
+                'approve. Return only the completed JSON object.\n' + json.dumps(template))
     dimensions = ', '.join(DIMENSIONS[job.kind])
     statuses = ', '.join(_disposition_statuses(job))
     return (common + f' Keys: kind="{job.kind}", decision (approve or open), dimensions '
@@ -122,9 +143,23 @@ def implementation_report(reply: 'Reply') -> dict:
 
 def assess(job: Assignment, reply: 'Reply', references=None) -> Outcome:
     """Validate references against supplied material and the selected project tree."""
-    invalid = Outcome('invalid', 'external', None, (), (), None)
-    if reply.status != 'end_turn' or len(reply.text) > 1024 * 1024:
-        return invalid
+    def reject(reason):
+        return Outcome('invalid', 'external', None, (), (reason,), None)
+
+    if reply.status != 'end_turn':
+        return reject('incomplete_response')
+    if len(reply.text) > 1024 * 1024:
+        return reject('response_too_large')
+
+    def reject_constant(_):
+        raise ValueError('nonstandard JSON number')
+
+    try:
+        data = json.loads(reply.text, object_pairs_hook=_object, parse_constant=reject_constant)
+    except (ValueError, TypeError, RecursionError):
+        return reject('invalid_json')
+
+    invalid = reject('contract_mismatch')
     refs = set(job.context_paths) | set(job.untracked_paths) | set(job.artifact_paths)
     refs.update(path for _, path in job.artifacts)
     if references is not None:
@@ -149,7 +184,6 @@ def assess(job: Assignment, reply: 'Reply', references=None) -> Outcome:
         return tuple(result)
 
     try:
-        data = json.loads(reply.text, object_pairs_hook=_object)
         if not isinstance(data, dict) or data.get('kind') != job.kind:
             return invalid
         limitations = tuple(map(_text, _array(data.get('limitations'))))
