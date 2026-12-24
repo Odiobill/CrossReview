@@ -173,6 +173,24 @@ class PlanConsentTests(unittest.TestCase):
 
     def test_simultaneous_clients(self):
         other = Service(Store(self.store.path), self.provider)
+        overlaps = {'same-name': self.terms, 'shared-prerequisites': replace(self.terms, name='Catalog')}
+
+        def decline_while_pending(form):
+            for request, terms in overlaps.items():
+                result = self.authorize(self.fail, request, service=other, terms=terms)
+                self.assertEqual(result['state'], 'awaiting')
+            return 'decline'
+
+        self.assertEqual(self.authorize(decline_while_pending, 'original')['state'], 'declined')
+        restarted = Service(Store(self.store.path), self.provider)
+        for request, terms in overlaps.items():
+            with self.subTest(request=request):
+                ask = Decisions('decline')
+                replay = self.authorize(ask, request, service=restarted, terms=terms)
+                self.assertEqual(ask.forms, [])
+                self.assertNotIn('plan_id', replay)
+                with self.assertRaisesRegex(Blocked, 'plan_request_conflict'):
+                    self.authorize(self.fail, request, terms=replace(terms, scope='expanded'))
 
         def concurrent(form):
             self.assertNotIn('plan_id', self.authorize(self.fail, request, service=other, terms=terms))

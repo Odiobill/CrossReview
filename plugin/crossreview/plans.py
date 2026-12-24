@@ -184,13 +184,20 @@ class Plans:
                             "VALUES (?, ?, ?, ?, 'active', ?)", (key, request, name, signature, plan_id))
                 return dict(state='active', plan_id=plan_id)
 
+            def suppress_overlap():
+                # Only the other request owns a pending form. Consume this ID now
+                # so a replay cannot open a new form after the other one closes.
+                con.execute("INSERT INTO plan_requests (repo, request, name_key, signature, state) "
+                            "VALUES (?, ?, ?, ?, 'stale')", (key, request, name, signature))
+                return dict(state='awaiting')
+
             if con.execute("SELECT 1 FROM plan_requests WHERE repo=? AND name_key=? AND token IS NOT NULL",
                            (key, name)).fetchone():
-                return dict(state='awaiting')
+                return suppress_overlap()
             prerequisite = self.store.begin_in_transaction(con, key, dest, request, False, implementation=True)
             if isinstance(prerequisite, Grant):
                 if prerequisite.decision == 'awaiting':
-                    return dict(state='awaiting')
+                    return suppress_overlap()
                 if not self.store.current_in_transaction(con, prerequisite):
                     raise Blocked('explicit_enable_required')
                 prerequisite = Challenge(key, dest, request, edit.generation, uuid4().hex,
