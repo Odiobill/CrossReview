@@ -109,7 +109,7 @@ class PlanExecution(unittest.TestCase):
         self.path.write_text('local edit')
         self.provider.after_send = lambda: self.path.write_text('included and updated')
         first = self.execute(plan_id, include_existing=('file.txt',))
-        self.assertEqual(first.decision, 'reported')
+        self.assertEqual(first.decision, 'reported', first)
         self.restart()
         second = self.execute(plan_id, task_id='next')
         self.assertEqual(second.details['overlap'], ['file.txt'])
@@ -209,8 +209,24 @@ class PlanExecution(unittest.TestCase):
         self.assertTrue(out.metadata['possible_changes'])
         self.assertEqual(out.details['observation']['changed_paths'], ['file.txt'])
 
+    def test_monitor_stops_staging_during_startup(self):
+        plan_id = self.authorize()
+        stopped = []
+
+        def wait_before_prompt():
+            self.path.write_text('startup edit')
+            run(self.repo.root, 'add', 'file.txt')
+            stopped.append(self.provider.stop.wait(2))
+
+        self.provider.before_prompt = wait_before_prompt
+        out = self.execute(plan_id)
+        self.assertEqual(stopped, [True])
+        self.assertEqual(self.provider.prompt_count, 0)
+        self.assertIn('index_changed', out.details['observation']['limitations'])
+        self.assertIn('interrupted', self.execute(plan_id).limitations)
+
     def test_monitor_stops_silent_writer(self):
-        for action in ('revoke', 'branch', 'disable_implementation', 'disable'):
+        for action in ('revoke', 'branch', 'index', 'disable_implementation', 'disable'):
             with self.subTest(action=action), ThreadPoolExecutor(1) as pool:
                 plan_id = self.authorize(action)
                 provider = self.provider
@@ -225,10 +241,13 @@ class PlanExecution(unittest.TestCase):
                         self.revoke(plan_id)
                     elif action == 'branch':
                         run(self.repo.root, 'checkout', '-qb', 'different')
+                    elif action == 'index':
+                        run(self.repo.root, 'add', 'file.txt')
                     else:
                         self.service.manage(self.host, action, self.fail)
                         self.service.manage(self.host, 'enable_implementation', Decisions('accept'))
                     self.assertTrue(provider.stop.wait(2))
+                    self.assertFalse(provider.heartbeat())
                 finally:
                     provider.stop.set()
                     out = future.result(5)
@@ -238,12 +257,14 @@ class PlanExecution(unittest.TestCase):
                 self.assertTrue(out.metadata['possible_changes'])
                 self.assertNotIn('report', out.details)
                 self.assertEqual(out.details['observation']['changed_paths'], ['file.txt'])
+                if action == 'index':
+                    self.assertIn('index_changed', out.details['observation']['limitations'])
 
     def test_finalization_after_withdrawal(self):
         ledger = self.service.ledger
         finish = ledger.finish
 
-        for action in ('revoke', 'cancel', 'head', 'branch'):
+        for action in ('revoke', 'cancel', 'head', 'index', 'branch'):
             with self.subTest(action=action):
                 self.cancel.clear()
                 plan_id = self.authorize(action)
@@ -257,6 +278,8 @@ class PlanExecution(unittest.TestCase):
                         self.revoke(plan_id)
                     elif action == 'head':
                         run(self.repo.root, 'commit', '--allow-empty', '-qm', 'late commit')
+                    elif action == 'index':
+                        run(self.repo.root, 'add', 'file.txt')
                     else:
                         run(self.repo.root, 'checkout', '-qb', 'other')
                     return finish(*args, **kwargs)
@@ -268,5 +291,7 @@ class PlanExecution(unittest.TestCase):
                 self.assertNotIn('report', out.details)
                 self.assertNotIn('report_digest', out.metadata)
                 self.assertEqual(out.details['observation']['changed_paths'], ['file.txt'])
+                if action == 'index':
+                    self.assertIn('index_changed', out.details['observation']['limitations'])
                 prior = self.execute(plan_id, include_existing=('file.txt',))
                 self.assertIn('revoked' if action == 'revoke' else 'uncertain', prior.limitations)

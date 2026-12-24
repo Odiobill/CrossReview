@@ -331,7 +331,8 @@ class Ledger:
         return self._transition(claim, expected, target, 'native' if target == 'native' else None,
                                 cancelled=cancelled)
 
-    def _transition(self, claim, expected, target, route, report_digest=None, *, cancelled=None):
+    def _transition(self, claim, expected, target, route, report_digest=None, *,
+                    cancelled=None, checkout_current=None):
         if not claim.owner or not claim.token:
             return False
         check_cancel = target in ('submitted', 'complete', 'native') and cancelled is not None
@@ -343,6 +344,7 @@ class Ledger:
             state = self._recover(con, row)
             if state != expected and not (state == 'revoked' and target in ('native', 'interrupted')):
                 return False
+            repo = None
             if row['plan_id'] is not None and target in ('submitted', 'complete'):
                 try:
                     repo = self.plans.require_registered(con, row['plan_id'], _grant(row))
@@ -351,6 +353,8 @@ class Ledger:
                 # Descendants are eligible for a new handoff, never a change to this one.
                 if _digest((None, repo.head)) != row['revision']:
                     return False
+            if target == 'complete' and checkout_current is not None and not checkout_current(repo):
+                return False
             if check_cancel and cancelled():
                 return False
             retain = target == 'submitted' or row['edit_generation'] is not None
@@ -360,14 +364,16 @@ class Ledger:
             return cursor.rowcount == 1
 
     def finish(self, claim: Claim, outcome: Outcome, *,
-               cancelled: Callable[[], bool] | None = None) -> bool:
+               cancelled: Callable[[], bool] | None = None,
+               checkout_current: Callable[[Repo | None], bool] | None = None) -> bool:
         if outcome.state not in ('complete', 'uncertain', 'interrupted', 'revoked'):
             return False
         if outcome.receipt_id not in (None, claim.id):
             return False
         return self._transition(claim, 'submitted', outcome.state,
                                 'external' if outcome.state == 'complete' else None,
-                                (outcome.metadata or {}).get('report_digest'), cancelled=cancelled)
+                                (outcome.metadata or {}).get('report_digest'), cancelled=cancelled,
+                                checkout_current=checkout_current)
 
     def take_native(self, claim: Claim, *, cancelled: Callable[[], bool] | None = None) -> bool:
         """Assign fallback once for a matching inactive interrupted receipt."""

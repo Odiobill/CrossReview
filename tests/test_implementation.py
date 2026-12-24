@@ -365,9 +365,27 @@ class ImplementationTests(unittest.TestCase):
         self.assertIn('revoked', self.execute().limitations)
         self.assertNotIn('report', out.details)
 
+    def test_single_task_staging_during_finalization(self):
+        ledger = self.service.ledger
+        finish = ledger.finish
+
+        def stage_before_commit(*args, **kwargs):
+            run(self.root, 'add', 'file.txt')
+            return finish(*args, **kwargs)
+
+        self.provider.after_send = lambda: self.path.write_text('edit')
+        with patch.object(ledger, 'finish', stage_before_commit):
+            out = self.execute()
+        self.assertIsNone(out.decision)
+        self.assertNotIn('report', out.details)
+        self.assertNotIn('report_digest', out.metadata)
+        self.assertIn('index_changed', out.details['observation']['limitations'])
+        self.assertIn('uncertain', self.execute().limitations)
+
     def test_cancel_during_final_authorization(self):
-        def cancel_on_final_check(_):
-            self.cancel.set()
+        def cancel_on_final_check(_, *, resolved=None):
+            if self.provider.terminated:
+                self.cancel.set()
             return True
 
         self.provider.after_send = lambda: self.path.write_text('edit')

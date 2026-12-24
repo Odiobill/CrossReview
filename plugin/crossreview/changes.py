@@ -47,11 +47,11 @@ def _identity(repo):
     return root.st_dev, root.st_ino, marker.st_dev, marker.st_ino
 
 
-def _checkout(repo, expected=None):
+def _checkout(repo, expected=None, *, resolved=None):
     identity = _identity(repo)
     if expected is not None and identity != expected:
         raise Blocked('repository_changed')
-    current = resolve(repo.root, repo.worktree_id)
+    current = resolved if resolved is not None else resolve(repo.root, repo.worktree_id)
     if replace(current, head=repo.head) != repo:
         raise Blocked('repository_changed')
     branch = git(repo.root, 'rev-parse', '--symbolic-full-name', 'HEAD')
@@ -66,10 +66,10 @@ def _checkout(repo, expected=None):
     return Checkout(identity, branch, current.head, index)
 
 
-def stable(before: Baseline) -> bool:
-    """Check durable checkout invariants while allowing changes on disk."""
+def stable(before: Baseline, *, resolved: Repo | None = None) -> bool:
+    """Allow working edits. Only reuse a resolution from this same authority check."""
     try:
-        return _checkout(before.repo, before.checkout.identity) == before.checkout
+        return _checkout(before.repo, before.checkout.identity, resolved=resolved) == before.checkout
     except (Blocked, OSError, ValueError):
         return False
 

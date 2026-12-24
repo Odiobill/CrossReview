@@ -122,15 +122,30 @@ def _dispatch(service, host, before, package, grant, claim, cancel, ask_permissi
     details = {}
     withdrawn = False
 
-    def active_grant():
-        if before.job.plan is None:
-            return service.store.current(grant)
-        repo = resolve(host.primary, before.repo.worktree_id)
-        if repo != before.repo:
-            raise Blocked('checkout_changed')
-        return service.plans.edit_grant(repo, before.job.plan, grant.dest) == grant
+    def checkout_current(repo):
+        # Also runs under the final receipt lock. Never open a nested transaction here.
+        nonlocal withdrawn
+        if changes.stable(before, resolved=repo):
+            return True
+        reasons.append('checkout_changed')
+        withdrawn = True
+        return False
 
-    def current():
+    def check_authority(check_checkout):
+        plan = before.job.plan
+        repo = resolve(host.primary, before.repo.worktree_id) if plan is not None else None
+        if repo is not None and repo != before.repo:
+            raise Blocked('checkout_changed')
+        if check_checkout and not checkout_current(repo):
+            return
+        if plan is None:
+            active = service.store.current(grant)
+        else:
+            active = service.plans.edit_grant(repo, plan, grant.dest) == grant
+        if not active:
+            raise Blocked('authorization_withdrawn')
+
+    def current(*, check_checkout=True):
         nonlocal withdrawn
         if withdrawn:
             return False
@@ -139,12 +154,11 @@ def _dispatch(service, host, before, package, grant, claim, cancel, ask_permissi
                 reasons.append('cancelled')
             elif require_ready(service.inspect()) != grant.dest:
                 reasons.append('provider_changed')
-            elif not active_grant():
-                reasons.append('revoked')
-            elif cancel.is_set():
-                reasons.append('cancelled')
             else:
-                return not withdrawn
+                check_authority(check_checkout)
+                if not cancel.is_set():
+                    return not withdrawn
+                reasons.append('cancelled')
         except ProviderNotReady as error:
             reasons.extend(error.reasons)
         except Blocked as error:
@@ -157,17 +171,16 @@ def _dispatch(service, host, before, package, grant, claim, cancel, ask_permissi
 
     def authorized():
         nonlocal withdrawn
-        if not current():
-            return False
         if metadata['prompt_sent']:
-            matches = changes.stable(before)
-        else:
-            matches = _frozen(host, before, package)
-        if not matches:
-            reasons.append('checkout_changed' if metadata['prompt_sent'] else 'inputs_changed')
+            return current()
+        # Before submission the full preimage comparison includes the checkout.
+        if not current(check_checkout=False):
+            return False
+        if not _frozen(host, before, package):
+            reasons.append('inputs_changed')
             withdrawn = True
             return False
-        return current()
+        return current(check_checkout=False)
 
     def launched():
         metadata.update(possibly_disclosed=True, possible_changes=True)
@@ -207,13 +220,17 @@ def _dispatch(service, host, before, package, grant, claim, cancel, ask_permissi
 
     # The launch context owns shutdown. Even startup or shutdown failure
     # requires a bounded scan while we still hold the writer lock.
-    try:
-        observation = changes.observe(before)
-    except Exception:
-        observation = dict(complete=False, limitations=['observation_failed'])
-    details['observation'] = observation
-    if not observation['complete']:
-        reasons.extend(observation['limitations'] or ['incomplete_observation'])
+    def observe():
+        try:
+            observation = changes.observe(before)
+        except Exception:
+            observation = dict(complete=False, limitations=['observation_failed'])
+        details['observation'] = observation
+        if not observation['complete']:
+            reasons.extend(observation['limitations'] or ['incomplete_observation'])
+        return observation
+
+    observation = observe()
 
     if stage == 'submitted' and not metadata['prompt_sent']:
         reasons.append('delivery_unconfirmed')
@@ -234,11 +251,14 @@ def _dispatch(service, host, before, package, grant, claim, cancel, ask_permissi
         if not reasons and authorized():
             metadata['report_digest'] = sha256(reply.text.encode()).hexdigest()
             result = Outcome('complete', 'external', 'reported', (), (), claim.id, details, metadata=metadata)
-            if service.ledger.finish(claim, result, cancelled=cancel.is_set):
+            if service.ledger.finish(claim, result, cancelled=cancel.is_set,
+                                     checkout_current=checkout_current):
                 return result
-            # Cancellation or revocation can reject the final transition.
+            # The checkout may have changed while waiting for the receipt lock.
             if current():
                 reasons.append('receipt_failed')
+            else:
+                observe()
         if 'revoked' in reasons:
             # Recovery records revocation against the original generation.
             # Releasing an unrecovered reservation would mark it interrupted.
