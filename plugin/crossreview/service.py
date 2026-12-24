@@ -14,7 +14,7 @@ from .contracts import Assignment, Blocked, Host, Json, Outcome, REVIEW_KINDS, v
 from .isolation import ConfinementCheck, LaunchAuthorization
 from .provider import (MODEL, PERSONAL_VERSION, PROVIDER, RUNTIME_GUIDANCE,
                        ProviderNotReady, ProviderStatus, blockers,
-                       consent_destination, readiness, require_ready)
+                       consent_destination, personal_destination, readiness, require_ready)
 from .quota import read_quota
 from .receipts import Ledger
 from .repository import registered, resolve
@@ -95,10 +95,12 @@ class Service:
         self.launch = provider.launch
         self.turn = provider.run_turn
 
-    def _authorize(self, host, repo, dest, assignment, ask, cancel, manual=False):
-        challenge = self.store.begin(repo.key, dest, assignment, manual)
-        if challenge is None:
-            return self.store.status(repo.key, dest)
+    def _authorize(self, host, repo, dest, assignment, ask, cancel, manual=False, *, allow_upgrade=True):
+        with self.store.transaction() as con:
+            challenge = self.store.begin_in_transaction(con, repo.key, dest, assignment, manual,
+                                                        allow_upgrade=allow_upgrade)
+            if challenge is None:
+                return self.store.effective_read_in_transaction(con, repo.key, dest)
         return self._enroll(host, repo, challenge, ask, cancel)
 
     def _authorize_edit(self, host, repo, dest, assignment, ask, cancel, manual=False) -> Grant:
@@ -193,13 +195,15 @@ class Service:
             authorize = self._authorize_edit if action == 'enable_implementation' else self._authorize
             authorize(host, repo, require_ready(status), 'manual', ask, cancel or Event(), True)
         dest = consent_destination(status) if status.personal or status.account_key else None
-        decision, edit = self.store.decisions(repo.key, dest)
+        with self.store.transaction() as con:
+            decision, edit = self.store.decisions_in_transaction(con, repo.key, dest)
+            profile = self.store.profile_in_transaction(con, repo.key, dest or personal_destination())
         recent = self.ledger.recent(repo.key)
         result = dict(repository=str(repo.common), worktree=str(repo.root), worktree_id=repo.worktree_id,
                       registered={key: str(path) for key, path in registered(host.primary).items()},
                       account=None if status.personal else status.account_key,
                       destination=PROVIDER, model=MODEL, grant=decision, implementation_grant=edit,
-                      reasons=blockers(status), recent=[])
+                      reasons=blockers(status), recent=[], profile=profile)
         for index, receipt in enumerate(recent):
             if index >= 10 and receipt.route is not None:
                 continue
@@ -261,7 +265,8 @@ class Service:
                    else host.request_id or (job.kind, job.worktree_id, job.target_mode))
             assignment = sha256(repr(key).encode()).hexdigest()
             try:
-                grant = self._authorize(host, repo, dest, assignment, ask, cancel)
+                grant = self._authorize(host, repo, dest, assignment, ask, cancel,
+                                        allow_upgrade=job.origin == 'user')
             except ProviderNotReady as error:
                 return _result('incomplete', error.reasons, unsent=True)
             if cancel.is_set() or grant.decision in ('awaiting', 'stale', 'cancelled'):

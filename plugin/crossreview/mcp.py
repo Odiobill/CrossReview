@@ -147,29 +147,36 @@ def _host(meta):
 
 def _enrollment_message(challenge: Challenge) -> str:
     dest = challenge.dest
-    sign_in = ('your existing desktop sign-in even if you switch accounts later'
+    sign_in = ('your existing desktop sign-in and future sign-ins even if you switch accounts'
                if dest.account_key is None else f'the configured account {json.dumps(dest.account_key)}')
-    title = 'Enable CrossReview for this repository?'
-    scope = ('Independent reviews and explicit read-only delegation across all linked worktrees on this machine, '
-             'including future changes. CrossReview asks for read-only work.')
+    title = 'Upgrade this repository to Balanced?' if challenge.upgrade else 'Enable CrossReview for this repository?'
+    scope = ('Balanced allows automatic independent reviews and relevant read-only investigations '
+             'initiated by Codex without another delegation question, plus explicit read-only delegation.'
+             if dest.account_key is None else 'Independent reviews and explicit read-only delegation.')
+    scope += ' This covers all linked worktrees on this machine and future changes.'
     duration = 'until revoked with `$crossreview disable`.'
-    if 'implementation' in challenge.scopes:
-        combined = 'review' in challenge.scopes
-        title = ('Enable CrossReview reviews, investigation and implementation?' if combined else
-                 'Add implementation permission for this repository?')
-        scope = ('Allow independent reviews, read-only investigation and implementation.' if combined else
-                 'Reviews and read-only investigation are already enabled. Add implementation.')
-        scope += (' Permission covers all linked worktrees on this machine. You choose which tasks or plans '
-                  'to delegate. Antigravity can run local commands and edit the actual checkout. '
+    if challenge.retain_editing or 'implementation' in challenge.scopes:
+        if challenge.retain_editing:
+            editing = 'This upgrade will keep existing editing permission.'
+        elif 'review' in challenge.scopes:
+            title = ('Upgrade to Balanced and add implementation?' if challenge.upgrade else
+                     'Enable Balanced reviews, investigations and implementation?')
+            editing = 'Add editing permission.'
+        else:
+            title = 'Add implementation permission for this repository?'
+            editing = 'Balanced reviews and investigations are already enabled. Add editing permission.'
+        scope += (f'\nEditing · {editing} You choose which specific tasks or named plans to delegate for '
+                  'implementation. Antigravity can run local commands and edit the actual checkout. '
                   'Edits can remain after an interruption.')
-        duration = 'until disabled. Use disable_implementation to revoke editing or disable to revoke all access.'
+        duration = ('until disabled. Use `$crossreview disable_implementation` to revoke editing or '
+                    '`$crossreview disable` to revoke all access.')
     return f"""{title}
 
 Project · {json.dumps(challenge.project)} and current worktree {json.dumps(challenge.target)}
 Destination · Google through Antigravity, requested model {dest.model}, using {sign_in}.
-Scope · {scope} The CLI's own permissions determine what it can do.
-Access · Antigravity uses your existing CLI profile and the full worktree, including unchanged, untracked and ignored data. Antigravity can follow project instructions, run hooks and commands, and modify files. Actions the CLI already allows can run without asking you.
-Sharing · Prompt filters can miss secrets and do not limit native access. Google may receive and retain project and task data beyond the selection. Desktop bus and network access may reach other services.
+Scope · {scope}
+Access · Read-only describes the request. The CLI's own permissions determine what it can do. Antigravity uses your existing CLI profile and the full worktree, including unchanged, untracked and ignored files. It can follow project instructions, run hooks and commands, and modify files. Actions the CLI already allows can run without asking you.
+Sharing · Google may receive and retain private project source, commits, diffs, docs, reports, tests and evidence, including data beyond the selection. Prompt filters can miss secrets and do not limit native access. Desktop bus and network access may reach other services.
 Usage · Uses plan quota. CrossReview requests paid fallback off. The account and billing limits are unverified and charges are possible.
 Duration · {duration} Previously disclosed material cannot be recalled.
 
@@ -294,8 +301,9 @@ class _Call:
                 raise Blocked('invalid_arguments')
             data = service.manage(host, args['action'], self.ask, refresh_quota=args.get('refresh_quota', False),
                                   ask_quota=self.ask_quota, cancel=self.cancel)
-            failed = ((args['action'] == 'enable' and data['grant'] != 'enabled')
-                      or (args['action'] == 'enable_implementation' and data['implementation_grant'] != 'enabled'))
+            enabled = data['grant'] == 'enabled' and (data['account'] is not None or data['profile']['state'] == 'active')
+            failed = ((args['action'] == 'enable' and not enabled)
+                      or (args['action'] == 'enable_implementation' and not data['profile']['editing_enabled']))
         else:
             job = parse(name, args, host)
             outcome = service.execute(host, job, self.ask, self.cancel, ask_permission=self.ask_permission)

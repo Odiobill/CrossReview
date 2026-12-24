@@ -16,6 +16,7 @@ from .provider import Destination, personal_destination
 _READ = ("review", "investigation")
 _EDIT = ("implementation",)
 _EDIT_PREFIX = "implementation-v1/"
+_POLICY = "balanced-v1"
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,16 @@ class Challenge:
     target: str = ""
     scopes: tuple[str, ...] = _READ
     legacy_restriction: str | None = None
+    upgrade: bool = False
+    retain_editing: bool = False
+    edit_generation: int | None = None
+
+    def token_prefix(self):
+        # Older clients can change the edit generation without knowing about an
+        # upgrade. Bind the permissions shown to the human to the stored token.
+        mode = "edit" if self.retain_editing or "implementation" in self.scopes else "read"
+        scopes = "+".join(self.scopes)
+        return f"{_POLICY}/{mode}/{self.edit_generation}/{self.upgrade}/{self.retain_editing}/{scopes}/"
 
 
 _SCHEMA = """
@@ -200,6 +211,44 @@ class Store:
         with self.transaction() as con:
             return self._edit_status(con, self._status(con, repo, dest))
 
+    @classmethod
+    def _policy_key(cls, read):
+        # Companion rows share the existing token, cancellation and disable logic.
+        repo, provider, account, model = cls._key(read.repo, read.dest)
+        return repo, f"{_POLICY}/{read.generation}/{provider}", account, model
+
+    def _policy_decision(self, con, read):
+        row = con.execute(
+            "SELECT decision FROM decisions WHERE repo=? AND provider=? AND account=? AND model=?",
+            self._policy_key(read),
+        ).fetchone()
+        return row[0] if row else "missing"
+
+    def _profile_state(self, con, read):
+        if self.vault_key(con) == read.repo:
+            return "disabled"
+        if read.dest.account_key is not None:
+            return "missing"
+        decision = read.decision
+        if decision == "enabled":
+            decision = self._policy_decision(con, read)
+            if decision == "enabled":
+                return "active"
+            if decision == "missing":
+                return "upgrade_required"
+        return decision if decision in ("missing", "declined", "awaiting") else "disabled"
+
+    def profile_in_transaction(self, con, repo: str, dest: Destination) -> dict:
+        read = self._status(con, repo, dest)
+        state = self._profile_state(con, read)
+        active = state == "active"
+        return dict(policy=_POLICY, state=state, automatic_investigations=active,
+                    editing_enabled=active and self._edit_status(con, read).decision == "enabled")
+
+    def profile(self, repo: str, dest: Destination) -> dict:
+        with self.transaction() as con:
+            return self.profile_in_transaction(con, repo, dest)
+
     def _offline_status(self, con, repo):
         if con.execute("SELECT 1 FROM decisions WHERE repo=? AND provider NOT LIKE ?",
                        (repo, _EDIT_PREFIX + "%")).fetchone():
@@ -213,14 +262,25 @@ class Store:
     def decisions(self, repo: str, dest: Destination | None) -> tuple[str, str]:
         """Read both displayed grants from one repository generation."""
         with self.transaction() as con:
-            personal = self._status(con, repo, personal_destination())
-            if dest is None:
-                read = self._offline_status(con, repo)
-            elif dest == personal.dest:
-                read = personal.decision
-            else:
-                read = self._status(con, repo, dest).decision
-            return read, self._edit_status(con, personal).decision
+            return self.decisions_in_transaction(con, repo, dest)
+
+    def decisions_in_transaction(self, con, repo, dest):
+        personal = self._status(con, repo, personal_destination())
+        if dest is None:
+            read = self._offline_status(con, repo)
+        elif dest == personal.dest:
+            read = personal.decision
+        else:
+            read = self._status(con, repo, dest).decision
+        return read, self._edit_status(con, personal).decision
+
+    def effective_read_in_transaction(self, con, repo, dest):
+        read = self._status(con, repo, dest)
+        if dest.account_key is None and read.decision == "enabled":
+            state = self._profile_state(con, read)
+            if state != "active":
+                return replace(read, decision=state)
+        return read
 
     @staticmethod
     def vault_key(con: sqlite3.Connection) -> str | None:
@@ -249,97 +309,138 @@ class Store:
               *, implementation: bool = False) -> Challenge | Grant | None:
         """For editing, return the effective decision when no form can open."""
         with self.transaction() as con:
-            if self.vault_key(con) == repo:
-                raise Blocked("vault_reserved")
-            if implementation and dest != personal_destination():
-                raise Blocked("personal_destination_required")
-            read = self._status(con, repo, dest)
-            requested = []
-            scopes = ()
-            if read.decision != "enabled":
-                requested.append((self._key(repo, dest), read))
-                scopes += _READ
-            if implementation:
-                edit = self._edit_status(con, read)
-                if edit.decision == "enabled":
-                    return edit
-                requested.append((self._edit_key(repo, dest, read.generation), edit))
-                scopes += _EDIT
-            if not requested:
-                return None
-            legacy = self._legacy_restriction(con, repo, dest, assignment)
-            if not manual and legacy:
-                return replace(edit, decision=legacy) if implementation else None
-            for key, grant in requested:
-                if not manual and grant.decision != "missing":
-                    return replace(edit, decision=grant.decision) if implementation else None
-                if not manual and con.execute(
-                    "SELECT 1 FROM cancelled WHERE repo=? AND provider=? AND account=? AND model=? AND assignment=?",
-                    (*key, assignment),
-                ).fetchone():
-                    return replace(edit, decision="cancelled") if implementation else None
-                if grant.decision == "awaiting":
-                    pending = con.execute(
-                        "SELECT token FROM decisions WHERE repo=? AND provider=? AND account=? AND model=?", key
-                    ).fetchone()
-                    if pending:
-                        self._restore(con, repo, pending[0])
-            token = uuid4().hex
-            for key, _ in requested:
-                # A superseded form may have restored a prior refusal.
-                con.execute(
-                    "INSERT OR REPLACE INTO decisions VALUES (?, ?, ?, ?, 'awaiting', ?, ?, "
-                    "(SELECT decision FROM decisions WHERE repo=? AND provider=? AND account=? AND model=?))",
-                    (*key, token, assignment, *key),
-                )
-            return Challenge(repo, dest, assignment, read.generation, token, scopes=scopes, legacy_restriction=legacy)
+            return self.begin_in_transaction(con, repo, dest, assignment, manual, implementation=implementation)
+
+    def begin_in_transaction(self, con, repo, dest, assignment, manual, *, implementation=False,
+                             allow_upgrade=True):
+        if self.vault_key(con) == repo:
+            raise Blocked("vault_reserved")
+        if implementation and dest != personal_destination():
+            raise Blocked("personal_destination_required")
+        read = self._status(con, repo, dest)
+        edit = self._edit_status(con, read)
+        requested = []
+        if dest.account_key is None:
+            policy = self._policy_decision(con, read)
+            if policy != "enabled":
+                requested.append((self._policy_key(read), policy))
+        upgrade = bool(requested) and read.decision == "enabled"
+        if upgrade and not allow_upgrade:
+            return None
+        if read.decision != "enabled":
+            requested.append((self._key(repo, dest), read.decision))
+        scopes = _READ if requested else ()
+        if implementation:
+            if edit.decision != "enabled":
+                requested.append((self._edit_key(repo, dest, read.generation), edit.decision))
+            scopes += _EDIT
+        if not requested:
+            return edit if implementation else None
+        legacy = self._legacy_restriction(con, repo, dest, assignment)
+        if not manual and legacy:
+            return replace(edit, decision=legacy) if implementation else None
+        if not manual:
+            for _, decision in requested:
+                if decision != "missing":
+                    return replace(edit, decision=decision) if implementation else None
+            # An upgrade also covers retained decisions. Honor cancellations
+            # recorded by clients that only knew the original scopes.
+            keys = {key for key, _ in requested}
+            if upgrade:
+                keys.add(self._key(repo, dest))
+                if implementation:
+                    keys.add(self._edit_key(repo, dest, read.generation))
+            if any(con.execute(
+                "SELECT 1 FROM cancelled WHERE repo=? AND provider=? AND account=? AND model=? AND assignment=?",
+                (*key, assignment),
+            ).fetchone() for key in keys):
+                return replace(edit, decision="cancelled") if implementation else None
+        for key, decision in requested:
+            if decision == "awaiting":
+                pending = con.execute(
+                    "SELECT token FROM decisions WHERE repo=? AND provider=? AND account=? AND model=?", key
+                ).fetchone()
+                if pending:
+                    self._restore(con, repo, pending[0])
+        challenge = Challenge(repo, dest, assignment, read.generation, "", scopes=scopes, legacy_restriction=legacy,
+                              upgrade=upgrade, retain_editing=upgrade and edit.decision == "enabled",
+                              edit_generation=edit.edit_generation if implementation or upgrade else None)
+        token = challenge.token_prefix() + uuid4().hex
+        for key, _ in requested:
+            # A superseded form may have restored a prior refusal.
+            con.execute(
+                "INSERT OR REPLACE INTO decisions VALUES (?, ?, ?, ?, 'awaiting', ?, ?, "
+                "(SELECT decision FROM decisions WHERE repo=? AND provider=? AND account=? AND model=?))",
+                (*key, token, assignment, *key),
+            )
+        return replace(challenge, token=token)
 
     def decide(self, challenge: Challenge, answer: str, cancel: Event | None = None) -> Grant:
+        with self.transaction(exclusive=cancel is not None and answer != "cancel") as con:
+            return self.decide_in_transaction(con, challenge, answer, cancel)
+
+    def decide_in_transaction(self, con, challenge, answer, cancel=None):
         if answer not in ("accept", "decline", "cancel"):
             raise Blocked("invalid_consent_answer")
         repo, dest, token = challenge.repo, challenge.dest, challenge.token
-        with self.transaction(exclusive=cancel is not None and answer != "cancel") as con:
-            read = self._status(con, repo, dest)
-            read_key = self._key(repo, dest)
-            edit_key = self._edit_key(repo, dest, read.generation)
-            keys = {_READ: [read_key], _EDIT: [edit_key], _READ + _EDIT: [read_key, edit_key]}.get(challenge.scopes)
-            pending = con.execute(
-                "SELECT repo, provider, account, model FROM decisions "
-                "WHERE repo=? AND token=? AND assignment=? AND decision='awaiting'",
-                (repo, token, challenge.assignment),
-            ).fetchall()
-            if (self.vault_key(con) == repo or read.generation != challenge.generation
-                    or not keys or set(pending) != set(keys)
-                    or (challenge.scopes == _EDIT and read.decision != "enabled")):
-                return Grant(repo, dest, "stale", challenge.generation)
-            if (edit_key in keys and challenge.legacy_restriction !=
-                    self._legacy_restriction(con, repo, dest, challenge.assignment)):
-                self._restore(con, repo, token)
-                return Grant(repo, dest, "stale", challenge.generation)
-            if cancel is not None and cancel.is_set():
-                answer = "cancel"
-            if answer == "accept":
-                con.execute("UPDATE decisions SET decision='enabled', token=NULL, assignment=NULL, previous=NULL "
-                            "WHERE repo=? AND token=?", (repo, token))
+        read = self._status(con, repo, dest)
+        stale = Grant(repo, dest, "stale", challenge.generation)
+        if (self.vault_key(con) == repo or read.generation != challenge.generation
+                or challenge.scopes not in (_READ, _EDIT, _READ + _EDIT)
+                or not token.startswith(challenge.token_prefix())):
+            return stale
+        keys = []
+        if challenge.scopes != _EDIT:
+            if dest.account_key is None:
+                keys.append(self._policy_key(read))
+            if not challenge.upgrade:
+                keys.append(self._key(repo, dest))
+        implementation = "implementation" in challenge.scopes
+        if implementation and not challenge.retain_editing:
+            keys.append(self._edit_key(repo, dest, read.generation))
+        pending = con.execute(
+            "SELECT repo, provider, account, model FROM decisions "
+            "WHERE repo=? AND token=? AND assignment=? AND decision='awaiting'",
+            (repo, token, challenge.assignment),
+        ).fetchall()
+        if not keys or set(map(tuple, pending)) != set(keys):
+            return stale
+        edit = self._edit_status(con, read)
+        if ((challenge.scopes == _EDIT and self._profile_state(con, read) != "active")
+                or (challenge.edit_generation is not None and challenge.edit_generation != edit.edit_generation)
+                or (challenge.upgrade and (read.decision != "enabled"
+                    or challenge.retain_editing != (edit.decision == "enabled")))
+                or challenge.legacy_restriction != self._legacy_restriction(con, repo, dest, challenge.assignment)):
+            self._restore(con, repo, token)
+            return stale
+        if cancel is not None and cancel.is_set():
+            answer = "cancel"
+        if answer == "accept":
+            con.execute("UPDATE decisions SET decision='enabled', token=NULL, assignment=NULL, previous=NULL "
+                        "WHERE repo=? AND token=?", (repo, token))
+        else:
+            self._restore(con, repo, token)
+            # A combined refusal applies to editing only, preserving the read decision.
+            if answer == "decline":
+                con.execute("INSERT OR REPLACE INTO decisions VALUES (?, ?, ?, ?, 'declined', NULL, NULL, NULL)",
+                            keys[-1])
             else:
-                self._restore(con, repo, token)
-                # A combined refusal applies to editing only, preserving the read decision.
-                if answer == "decline":
-                    con.execute("INSERT OR REPLACE INTO decisions VALUES (?, ?, ?, ?, 'declined', NULL, NULL, NULL)",
-                                keys[-1])
-                else:
-                    con.execute("INSERT OR IGNORE INTO cancelled VALUES (?, ?, ?, ?, ?)",
-                                (*keys[-1], challenge.assignment))
-            read = self._status(con, repo, dest)
-            return self._edit_status(con, read) if edit_key in keys else read
+                con.execute("INSERT OR IGNORE INTO cancelled VALUES (?, ?, ?, ?, ?)",
+                            (*keys[-1], challenge.assignment))
+        read = self._status(con, repo, dest)
+        grant = self._edit_status(con, read) if implementation else read
+        if challenge.upgrade and grant.decision == "enabled" and answer != "accept":
+            return replace(grant, decision=self._profile_state(con, read))
+        return grant
 
     def disable_implementation(self, repo: str) -> None:
         with self.transaction() as con:
             con.execute("INSERT INTO edit_generations VALUES (?, 1) "
                         "ON CONFLICT(repo) DO UPDATE SET generation=generation+1", (repo,))
             pattern = (repo, _EDIT_PREFIX + "%")
-            pending = con.execute("SELECT token FROM decisions WHERE repo=? AND provider LIKE ? "
-                                  "AND decision='awaiting'", pattern).fetchall()
+            pending = con.execute("SELECT DISTINCT token FROM decisions WHERE repo=? "
+                                  "AND (provider LIKE ? OR token LIKE ?) AND decision='awaiting'",
+                                  (*pattern, f"{_POLICY}/edit/%")).fetchall()
             for (token,) in pending:
                 self._restore(con, repo, token)
             con.execute("DELETE FROM decisions WHERE repo=? AND provider LIKE ?", pattern)
@@ -363,6 +464,8 @@ class Store:
         if self.vault_key(con) == grant.repo or grant.decision != "enabled":
             return False
         read = self._status(con, grant.repo, grant.dest)
+        if grant.dest.account_key is None and self._profile_state(con, read) != "active":
+            return False
         return (self._edit_status(con, read) if grant.edit_generation is not None else read) == grant
 
     def current(self, grant: Grant) -> bool:

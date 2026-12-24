@@ -15,11 +15,13 @@ from crossreview.acp import PersonalProvider, run_turn
 from crossreview.isolation import _start
 from crossreview.mcp import serve
 from crossreview.provider import personal_status
+from crossreview.repository import resolve
 from crossreview.service import Service
 from crossreview.state import Store
 from tests.fakes import Provider
 from tests.repos import make_repo, run
 from tests.test_acp import permission, script
+from tests.test_profile import seed_v3
 
 
 class ProtocolTests(unittest.TestCase):
@@ -549,6 +551,54 @@ class ProtocolTests(unittest.TestCase):
         self.assertFalse(self.forms)
         self.service.read_quota.assert_not_called()
 
+    def assert_balanced_disclosures(self, message):
+        for phrase in ('Balanced', 'automatic independent reviews', 'relevant read-only investigations',
+                       'private project source', 'commits', 'diffs', 'docs', 'reports', 'tests', 'evidence',
+                       'Google through Antigravity', 'retain', 'linked worktrees', 'unchanged', 'ignored',
+                       'untracked', 'without asking', 'future sign-ins', 'paid fallback off'):
+            self.assertIn(phrase, message)
+
+    def legacy_editing(self):
+        self.provider.status = personal_status()
+        root = Path(next(iter(self.meta['workspaces'])))
+        seed_v3(self.service.store, resolve(root, None).key, editing=True)
+
+    def test_upgrade_forms_and_effective_enable(self):
+        self.legacy_editing()
+        self.init()
+        for action, reply, expected in (('enable', 'cancel', 'upgrade_required'),
+                                        ('enable_implementation', 'decline', 'declined'),
+                                        ('enable', 'accept', 'active')):
+            self.call(1, 'manage', action=action)
+            form = self.read()
+            self.assertEqual(form.get('method'), 'elicitation/create', form)
+            params = form['params']
+            self.assertIs(params['requestedSchema']['properties']['enable']['default'], False)
+            message = params['message']
+            self.assert_balanced_disclosures(message)
+            for phrase in ('Upgrade', 'keep existing editing permission', 'disable_implementation', 'interruption'):
+                self.assertIn(phrase, message)
+            self.send(id=form['id'], result=dict(action=reply, content=dict(enable=True)))
+            result = self.read()['result']
+            self.assertEqual(result['isError'], reply != 'accept')
+            data = result['structuredContent']
+            self.assertEqual((data['grant'], data['implementation_grant']), ('enabled', 'enabled'))
+            self.assertEqual(data['profile']['state'], expected)
+            self.assertEqual(data['profile']['editing_enabled'], reply == 'accept')
+        self.assertEqual(self.provider.prompt_count, 0)
+
+    def test_unsupported_upgrade_does_not_report_old_grants_as_success(self):
+        self.legacy_editing()
+        self.init(forms=False)
+        for action in ('enable', 'enable_implementation'):
+            self.call(1, 'manage', action=action)
+            result = self.read()['result']
+            self.assertTrue(result['isError'])
+            self.assertEqual(result['structuredContent']['consent'], 'unsupported')
+        self.call(2, 'manage', action='status')
+        self.assertEqual(self.result(2)['profile']['state'], 'upgrade_required')
+        self.assertFalse(self.forms)
+
     def test_implementation_forms(self):
         self.provider.status = personal_status()
         self.init()
@@ -560,6 +610,7 @@ class ProtocolTests(unittest.TestCase):
             self.assertEqual(schema['required'], ['enable'])
             self.assertIs(schema['properties']['enable']['default'], False)
             message = params['message']
+            self.assert_balanced_disclosures(message)
             root = next(iter(self.meta['workspaces']))
             for phrase in (root, 'worktree', 'linked worktrees', 'Google', 'Antigravity',
                            'requested model gemini-4-neon-high', 'sign-in', 'switch', 'existing CLI profile',
@@ -604,6 +655,7 @@ class ProtocolTests(unittest.TestCase):
         params = self.read()['params']
         self.assertIs(params['requestedSchema']['properties']['enable']['default'], False)
         message = params['message']
+        self.assert_balanced_disclosures(message)
         for phrase in ('Google', 'Antigravity', 'requested model gemini-4-neon-high',
                        'account', 'switch', 'linked worktrees', 'unchanged', 'miss',
                        'retain', 'charges are possible', 'existing CLI profile', 'ignored', 'hooks',

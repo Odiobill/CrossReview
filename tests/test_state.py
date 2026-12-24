@@ -30,6 +30,34 @@ class StateTests(unittest.TestCase):
         self.assertIsNone(self.one.begin(self.key, self.dest, "a", False))
         self.assertIsNotNone(self.one.begin(self.key, self.dest, "a", True))
 
+    def test_personal_profile_requires_accepted_policy_in_current_generation(self):
+        store, key, dest = self.one, self.key, personal_destination()
+        self.assertEqual(store.profile(key, dest)['state'], 'missing')
+        form = store.begin(key, dest, 'a', False)
+        self.assertEqual(store.profile(key, dest)['state'], 'awaiting')
+        store.decide(form, 'decline')
+        self.assertEqual(store.profile(key, dest)['state'], 'declined')
+        enabled = store.decide(store.begin(key, dest, 'manual', True, implementation=True), 'accept')
+        self.assertTrue(store.current(enabled))
+        with store.transaction() as con:
+            self.assertTrue(store.profile_in_transaction(con, key, dest)['editing_enabled'])
+            # Simulate full disable and a narrower read grant from an older client.
+            con.execute('INSERT INTO repositories VALUES (?, 1, 1)', (key,))
+            con.execute("DELETE FROM decisions WHERE repo=? AND provider='antigravity/personal-v3'", (key,))
+            con.execute("INSERT INTO decisions VALUES (?, 'antigravity/personal-v3', '', ?, "
+                        "'enabled', NULL, NULL, NULL)", (key, dest.model))
+        self.assertFalse(store.current(store.status(key, dest)))
+        self.assertEqual(store.profile(key, dest)['state'], 'upgrade_required')
+        store.disable(key)
+        self.assertEqual(store.profile(key, dest)['state'], 'disabled')
+        self.assertIsNone(store.begin(key, dest, 'again', False))
+        with store.transaction() as con:
+            store.reserve_vault(con, key)
+        self.assertEqual(store.profile(key, dest), dict(policy='balanced-v1', state='disabled',
+                         automatic_investigations=False, editing_enabled=False))
+        with self.assertRaisesRegex(Blocked, 'vault_reserved'):
+            store.begin(key, dest, 'manual', True)
+
     def test_enrollment_wins_and_failed_switch(self):
         with self.one.transaction() as con:
             self.one.reserve_vault(con, 'old')

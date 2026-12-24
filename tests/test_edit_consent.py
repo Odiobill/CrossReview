@@ -14,6 +14,7 @@ from crossreview.service import Service
 from crossreview.state import Store
 from tests.fakes import Decisions, Provider
 from tests.repos import link, make_repo, run
+from tests.test_profile import seed_v3
 
 
 class EditConsentTests(unittest.TestCase):
@@ -80,7 +81,29 @@ class EditConsentTests(unittest.TestCase):
         self.store.transaction = disable_after_read
         data = self.service.manage(self.host, 'status', self.fail)
         self.assertEqual((data['grant'], data['implementation_grant']), ('enabled', 'enabled'))
+        self.assertTrue(data['profile']['editing_enabled'])
         self.assertEqual(other.status(self.repo.key, self.dest).decision, 'disabled')
+
+    def test_legacy_edit_requires_balanced_before_reuse(self):
+        seed_v3(self.store, self.repo.key, editing=True)
+        ask = Decisions('decline')
+        self.assertEqual(self.edit(ask).decision, 'declined')
+        self.assertEqual(self.store.decisions(self.repo.key, self.dest), ('enabled', 'enabled'))
+        self.assertEqual(self.edit(self.fail, 'second').decision, 'declined')
+        self.assertTrue(self.store.current(self.edit(Decisions('accept'), manual=True)))
+
+    def test_edit_disable_during_retained_upgrade(self):
+        seed_v3(self.store, self.repo.key, editing=True)
+        other = Store(self.store.path)
+
+        def disable(form):
+            other.disable_implementation(self.repo.key)
+            self.assertEqual(other.profile(self.repo.key, self.dest)['state'], 'upgrade_required')
+            return 'accept'
+
+        self.assertEqual(self.edit(disable).decision, 'stale')
+        self.assertEqual(self.store.decisions(self.repo.key, self.dest), ('enabled', 'disabled'))
+        self.assertFalse(self.store.current(self.store.status(self.repo.key, self.dest)))
 
     def test_revoke_and_reenable(self):
         store = self.store
