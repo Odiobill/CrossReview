@@ -6,7 +6,7 @@ This checklist covers one developer using stock Codex and native Antigravity on 
 
 | Capability | Evidence | Scope |
 | --- | --- | --- |
-| 0.1.9 local candidate | [Offline verification](0.1.9-offline.md) | Stock installer, app-server and installed launcher at `60dd073` with simulated reviews. Live correction and mixed review pending. |
+| 0.1.9 local candidate | [Offline verification](0.1.9-offline.md) | Stock installer, app-server and installed launcher at `60dd073` with simulated reviews. [Signed-in Desktop trials](0.1.9-desktop-live.md) passed for correction and mixed reviews. |
 | 0.1.8 package and upgrades | [Offline verification](0.1.8-offline.md) | Stock installer and installed launcher at `f6870a5` with synthetic fixtures. |
 | Review and read-only investigation | [Review](2026-12-23-native-verdict-validation.md) and [investigation](2026-12-23-native-delegation.md) | Signed-in internal controller at `7f2993c` (0.1.5). |
 | Stock Desktop implementation | [Shipping trial](2026-12-23-writable-desktop-live.md) | Signed in at `a4eedca` (0.1.7). Repository approval, one prompt, scoped edit, independent verification and revocation. |
