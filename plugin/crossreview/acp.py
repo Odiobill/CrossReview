@@ -193,7 +193,8 @@ def _display_budget(value: object, remaining: int, depth: int = 0) -> int:
 
 def _is_diff(item: object) -> bool:
     return (isinstance(item, dict) and item.get('type') == 'diff'
-            and _nonblank(item.get('path')) and isinstance(item.get('newText'), str))
+            and _nonblank(item.get('path')) and isinstance(item.get('newText'), str)
+            and (item.get('oldText') is None or isinstance(item['oldText'], str)))
 
 
 def _share_edit_text(call: Json, content: list) -> Json:
@@ -204,8 +205,8 @@ def _share_edit_text(call: Json, content: list) -> Json:
     # Reserve room for the identicalFields label and reference syntax. A short
     # literal is clearer and must never be replaced by a longer reference.
     fields = {text: key for key, text in raw.items()
-              if isinstance(text, str) and len(text) > len(key) + 80
-              and key.isascii() and key.isidentifier()}
+              if isinstance(text, str) and key.isascii() and key.isidentifier()
+              and len(json.dumps(text)) > len(key) + 80}
     matches = {}
     shown = content.copy()
     for index, item in enumerate(content):

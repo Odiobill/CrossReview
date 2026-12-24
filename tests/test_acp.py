@@ -420,8 +420,9 @@ class ACPTest(unittest.TestCase):
                 call = dict(toolCallId="write", kind="edit", title="Create test", rawInput=raw,
                             locations=[dict(path=path)], content=[diff, dict(type="other", data="also keep")])
                 forms = []
-                self.execute(script([permission(10, call)]), account=None,
-                             ask_permission=lambda details, *_: forms.append(details) or "decline")
+                reply = self.execute(script([permission(10, call, allow=True)]), account=None,
+                                     ask_permission=lambda details, *_: forms.append(details) or "accept")
+                self.assertEqual(reply.text, "done")
                 self.assertEqual(len(forms), 1)
                 self.assertLessEqual(len(forms[0]), 16384)
                 shown = json.loads(forms[0])
@@ -450,9 +451,23 @@ class ACPTest(unittest.TestCase):
         self.assertEqual(diff["newText"], "ok")
 
     def test_malformed_diff_does_not_get_a_larger_permission_form(self):
-        call = dict(kind="execute", rawInput=dict(command="x" * 4500),
-                    content=[dict(type="diff", path="a")])
-        self.assertEqual(_render_permission(call), (None, "permission_details_too_large"))
+        for diff in (dict(type="diff", path="a"), dict(type="diff", path="a", newText="", oldText=False)):
+            with self.subTest(diff=diff):
+                call = dict(kind="execute", rawInput=dict(command="x" * 4500), content=[diff])
+                self.assertEqual(_render_permission(call), (None, "permission_details_too_large"))
+
+    def test_edit_shares_exact_matches_that_expand_when_escaped(self):
+        body = "\U0001f601" * 80
+        old = "x" * 14500
+        diff = dict(type="diff", path="a", oldText=old, newText=body)
+        call = dict(title="Edit", rawInput=dict(content=body), content=[diff])
+        shown, reason = _render_permission(call)
+        self.assertIsNone(reason)
+        form = json.loads(shown)
+        self.assertEqual(form["rawInput"]["content"], body)
+        self.assertEqual(form["content"][0], dict(type="diff", path="a", oldText=old))
+        self.assertEqual(form["identicalFields"], {"content[0].newText": "rawInput.content"})
+        self.assertEqual(diff["newText"], body)
 
     def test_permission_limits_apply_to_complete_escaped_json(self):
         for kind, limit in (("read", 4096), ("execute", 4096), ("edit", 16384)):
