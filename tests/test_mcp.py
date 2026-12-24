@@ -909,6 +909,21 @@ class ProtocolTests(unittest.TestCase):
         recent = self.result(2)['recent'][0]
         self.assertEqual((recent['id'], recent['state']), (result['receipt_id'], 'uncertain'))
 
+    def test_permission_oversized_edit_reason_survives_prompt_error(self):
+        write = dict(toolCallId='write', title='Create file', kind='edit',
+                     rawInput=dict(text='private-body' * 2000))
+        error = dict(id=3, error=dict(code=-32603, message='private-provider-error'))
+        self.native_peer(script([permission(10, write), dict(message=error)], None))
+        self.init()
+        self.call(1, 'delegate', **dict(edit_wire(), write_paths=['test_postage.py']))
+        self.send(id=self.read()['id'], result=dict(action='accept', content=dict(enable=True)))
+        result = self.result(1)
+        self.assertEqual(len(self.forms), 1)
+        self.assertEqual(result['state'], 'incomplete')
+        self.assertEqual(result['limitations'], ['acp_invalid_result', 'permission_details_too_large'])
+        self.assertEqual(result['metadata']['permission_reasons'], ['permission_details_too_large'])
+        self.assertNotIn('private-', json.dumps(result))
+
     def test_permission_decline_on_cancelled_investigation(self):
         step = permission(10, dict(toolCallId='tool', title='Read file'))
         self.native_peer('permissions:' + json.dumps(dict(steps=[step], text='partial', stopReason='cancelled')))
@@ -1020,7 +1035,22 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(form.get('method'), 'elicitation/create', form)
         self.send(method='notifications/cancelled', params=dict(requestId=1))
         self.send(id=form['id'], result=dict(action='accept', content=dict(allow_once=True)))
-        self.assertEqual(self.result(1)['state'], 'pending')
+        result = self.result(1)
+        self.assertEqual(result['state'], 'pending')
+        self.assertEqual(result['consent'], 'accept')
+
+    def test_cancel_pending_permission_with_saved_enrollment(self):
+        self.native_peer(script([permission(10, dict(toolCallId='tool', title='Run tests'))]))
+        self.init()
+        self.call(1, 'manage', action='enable')
+        self.send(id=self.read()['id'], result=dict(action='accept', content=dict(enable=True)))
+        self.assertEqual(self.result(1)['grant'], 'enabled')
+        self.call(2)
+        self.assertEqual(self.read()['params']['requestedSchema']['required'], ['allow_once'])
+        self.send(method='notifications/cancelled', params=dict(requestId=2))
+        result = self.result(2)
+        self.assertEqual(result['state'], 'pending')
+        self.assertNotIn('consent', result)
 
     def test_permission_timeout_cancels_only_that_choice(self):
         with patch('crossreview.mcp.FORM_TIMEOUT', 0.3):
@@ -1130,7 +1160,9 @@ class ProtocolTests(unittest.TestCase):
         form = self.read()
         self.send(id=form['id'] + 'X', result=dict(action='accept', content=dict(enable=True)))
         self.send(method='notifications/cancelled', params=dict(requestId=1))
-        self.assertEqual(self.result(1)['state'], 'pending')
+        result = self.result(1)
+        self.assertEqual(result['state'], 'pending')
+        self.assertEqual(result['consent'], 'cancelled')
         self.assertEqual(self.provider.prompt_count, 0)
 
     def test_disconnect(self):

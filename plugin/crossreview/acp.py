@@ -529,7 +529,7 @@ def run_turn(process: SessionProcess, destination: Destination, package: Package
         return _read_reply(transport, session_id, session_model, selection, personal,
                            authorized, heartbeat or authorized, ask_permission, reasons)
     except Blocked as error:
-        if reasons and error.code in ('acp_incomplete', 'acp_timeout', 'acp_transport_failed'):
+        if reasons and error.code.startswith('acp_'):
             raise InterruptedTurn(error.code, tuple(reasons)) from error
         raise
 

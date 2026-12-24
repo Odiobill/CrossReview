@@ -304,7 +304,8 @@ class _Call:
 
     def stop(self, reason):
         self.cancel.set()
-        self.consent = reason
+        if reason == 'disconnected' or self.field != 'allow_once':
+            self.consent = reason
         self.ready.set()
 
     def ask(self, challenge):
