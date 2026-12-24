@@ -13,7 +13,7 @@ from .acp import AskPermission, PersonalProvider, doctor_version
 from .contracts import (Assignment, Blocked, Host, Json, Outcome, REVIEW_KINDS,
                         validate_implementation, validate_origin)
 from .isolation import ConfinementCheck, LaunchAuthorization
-from .plans import Plans, PlanTerms, target
+from .plans import PlanTerms, target
 from .provider import (MODEL, PERSONAL_VERSION, PROVIDER, RUNTIME_GUIDANCE,
                        ProviderNotReady, ProviderStatus, blockers,
                        consent_destination, personal_destination, readiness, require_ready)
@@ -86,7 +86,7 @@ class Service:
     def __init__(self, store: Store, provider=None):
         self.store = store
         self.ledger = Ledger(store)
-        self.plans = Plans(store)
+        self.plans = self.ledger.plans
         self.read_quota = read_quota
         self._quota_refresh_lock = Lock()
         self._quota_cache_lock = Lock()
@@ -273,8 +273,6 @@ class Service:
         except Blocked as error:
             return _result('unavailable', error.code)
         if job.kind == 'implement':
-            if host.local_only or host.role not in (None, 'main'):
-                return _result('unavailable', 'restricted_controller')
             return implementation.execute(self, host, job, ask, cancel, ask_permission)
         if host.local_only or host.role == 'child':
             return _result('unavailable', 'restricted_controller')

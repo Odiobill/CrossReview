@@ -36,6 +36,8 @@ def _frozen(host, before, package):
 
 
 def execute(service, host, job, ask, cancel, ask_permission) -> Outcome:
+    if host.local_only or host.role not in (None, 'main'):
+        return _refused('restricted_controller')
     ledger = service.ledger
     claim = result = None
     try:
@@ -55,8 +57,11 @@ def execute(service, host, job, ask, cancel, ask_permission) -> Outcome:
             dest = require_ready(service.inspect())
             if dest != personal_destination():
                 return _refused('personal_destination_required')
-            assignment = sha256(('implement:' + job.task_id).encode()).hexdigest()
-            grant = service._authorize_edit(host, repo, dest, assignment, ask, cancel)
+            if job.plan is not None:
+                grant = service.plans.edit_grant(repo, job.plan, dest)
+            else:
+                assignment = sha256(('implement:' + job.task_id).encode()).hexdigest()
+                grant = service._authorize_edit(host, repo, dest, assignment, ask, cancel)
             if cancel.is_set():
                 return _refused('cancelled')
             if grant.decision != 'enabled':
@@ -117,6 +122,14 @@ def _dispatch(service, host, before, package, grant, claim, cancel, ask_permissi
     details = {}
     withdrawn = False
 
+    def active_grant():
+        if before.job.plan is None:
+            return service.store.current(grant)
+        repo = resolve(host.primary, before.repo.worktree_id)
+        if repo != before.repo:
+            raise Blocked('checkout_changed')
+        return service.plans.edit_grant(repo, before.job.plan, grant.dest) == grant
+
     def current():
         nonlocal withdrawn
         if withdrawn:
@@ -126,7 +139,7 @@ def _dispatch(service, host, before, package, grant, claim, cancel, ask_permissi
                 reasons.append('cancelled')
             elif require_ready(service.inspect()) != grant.dest:
                 reasons.append('provider_changed')
-            elif not service.store.current(grant):
+            elif not active_grant():
                 reasons.append('revoked')
             elif cancel.is_set():
                 reasons.append('cancelled')
@@ -134,12 +147,16 @@ def _dispatch(service, host, before, package, grant, claim, cancel, ask_permissi
                 return not withdrawn
         except ProviderNotReady as error:
             reasons.extend(error.reasons)
+        except Blocked as error:
+            reasons.append('revoked' if error.code in ('authorization_withdrawn', 'plan_inactive')
+                           else error.code)
         except Exception:
             reasons.append('authorization_failed')
         withdrawn = True
         return False
 
     def authorized():
+        nonlocal withdrawn
         if not current():
             return False
         if metadata['prompt_sent']:
@@ -148,6 +165,7 @@ def _dispatch(service, host, before, package, grant, claim, cancel, ask_permissi
             matches = _frozen(host, before, package)
         if not matches:
             reasons.append('checkout_changed' if metadata['prompt_sent'] else 'inputs_changed')
+            withdrawn = True
             return False
         return current()
 
@@ -156,7 +174,7 @@ def _dispatch(service, host, before, package, grant, claim, cancel, ask_permissi
 
     def submitted():
         nonlocal stage
-        if not service.ledger.advance(claim, stage, 'submitted'):
+        if not service.ledger.advance(claim, stage, 'submitted', cancelled=cancel.is_set):
             return False
         stage = 'submitted'
         return True

@@ -334,7 +334,7 @@ class Ledger:
     def _transition(self, claim, expected, target, route, report_digest=None, *, cancelled=None):
         if not claim.owner or not claim.token:
             return False
-        check_cancel = target in ('complete', 'native') and cancelled is not None
+        check_cancel = target in ('submitted', 'complete', 'native') and cancelled is not None
         with self.store.transaction(exclusive=check_cancel or target == 'complete') as con:
             con.row_factory = sqlite3.Row
             row = con.execute(_ROWS + "WHERE id=?", (claim.id,)).fetchone()
@@ -345,8 +345,11 @@ class Ledger:
                 return False
             if row['plan_id'] is not None and target in ('submitted', 'complete'):
                 try:
-                    self.plans.require_registered(con, row['plan_id'], _grant(row))
+                    repo = self.plans.require_registered(con, row['plan_id'], _grant(row))
                 except Blocked:
+                    return False
+                # Descendants are eligible for a new handoff, never a change to this one.
+                if _digest((None, repo.head)) != row['revision']:
                     return False
             if check_cancel and cancelled():
                 return False

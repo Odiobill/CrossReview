@@ -10,7 +10,7 @@ from unicodedata import normalize
 from uuid import uuid4
 
 from .contracts import Blocked, implementation_path
-from .provider import personal_destination
+from .provider import Destination, personal_destination
 from .repository import Repo, checkout_identity, git, resolve
 from .screen import screen_metadata
 from .state import CONSENT_TIMEOUT, Challenge, Grant, Store
@@ -139,9 +139,22 @@ class Plans:
                             grant.generation, grant.edit_generation)).fetchone():
             raise Blocked('plan_inactive')
 
-    def require_current(self, con, repo: Repo, plan_id: str, grant: Grant) -> None:
+    def _binding(self, con, plan_id, grant):
         self.require_active(con, plan_id, grant)
-        terms, checkout = con.execute("SELECT terms, target FROM plans WHERE id=?", (plan_id,)).fetchone()
+        return con.execute("SELECT terms, target FROM plans WHERE id=?", (plan_id,)).fetchone()
+
+    def edit_grant(self, repo: Repo, plan_id: str, dest: Destination) -> Grant:
+        """Check immutable terms outside the write lock, then confirm live authority."""
+        with self.store.transaction() as con:
+            grant = self.store.edit_in_transaction(con, repo.key, dest)
+            terms, checkout = self._binding(con, plan_id, grant)
+        self._match(repo, grant.repo, terms, checkout)
+        with self.store.transaction() as con:
+            self.require_active(con, plan_id, grant)
+        return grant
+
+    def require_current(self, con, repo: Repo, plan_id: str, grant: Grant) -> None:
+        terms, checkout = self._binding(con, plan_id, grant)
         self._match(repo, grant.repo, terms, checkout)
 
     @staticmethod
@@ -151,13 +164,13 @@ class Plans:
         approved = PlanTarget(**json.loads(checkout))
         approved.require_match(target(repo, PlanTerms(**json.loads(terms))))
 
-    def require_registered(self, con, plan_id: str, grant: Grant) -> None:
+    def require_registered(self, con, plan_id: str, grant: Grant) -> Repo:
         """Re-resolve the issued target inside a receipt transition."""
-        self.require_active(con, plan_id, grant)
-        raw, = con.execute("SELECT target FROM plans WHERE id=?", (plan_id,)).fetchone()
+        terms, raw = self._binding(con, plan_id, grant)
         approved = PlanTarget(**json.loads(raw))
         repo = resolve(Path(approved.root), approved.worktree_id)
-        self.require_current(con, repo, plan_id, grant)
+        self._match(repo, grant.repo, terms, raw)
+        return repo
 
     def inspect_targets(self, repo: Repo, rows) -> dict[str, str | None]:
         """Inspect immutable bindings outside SQLite. Share Git resolution only within this page."""

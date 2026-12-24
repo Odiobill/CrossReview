@@ -9,6 +9,7 @@ from unittest.mock import patch
 from crossreview import changes, verdicts
 from crossreview.acp import Reply
 from crossreview.contracts import Blocked, Host
+from crossreview.plans import PlanTerms
 from crossreview.provider import MODEL, personal_status
 from crossreview.repository import resolve
 from crossreview.service import Service
@@ -81,6 +82,8 @@ class PersonalEditor(Provider):
         self.prompt_count += 1
         on_sent()
         self.authorized = authorized
+        self.heartbeat = heartbeat
+        self.ask_permission = ask_permission
         self.after_send()
         self.started.set()
         if self.silent and not self.stop.wait(5):
@@ -107,16 +110,27 @@ class ImplementationTests(unittest.TestCase):
         (self.root / 'notes').write_text('unrelated material')
         provider = self.provider
         provider.after_send = lambda: self.path.write_text('shipping above €50')
-        out = self.execute(purpose='Implement free shipping above €50')
+        terms = PlanTerms('Private checkout plan', 'Shipping only', 'Shipping tests pass')
+        plan_id = self.service.authorize_plan(self.host, terms, 'shipping', None, self.ask, self.cancel)['plan_id']
+        out = self.execute(plan=plan_id, task_id='private-key', purpose='Implement free shipping above €50')
         self.assertEqual((out.state, out.route, out.decision), ('complete', 'external', 'reported'))
         self.assertEqual(out.details['observation']['changed_paths'], ['file.txt'])
         self.assertEqual(out.details['report'], json.loads(report()))
         self.assertTrue(out.metadata['possibly_disclosed'])
         self.assertTrue(provider.terminated)
         self.assertNotIn(b'unrelated material', provider.package.prompt)
+        for private in (plan_id, 'private-key', terms.name, terms.scope, terms.completion):
+            self.assertNotIn(private.encode(), provider.package.prompt)
         self.assertEqual(provider.prompt_count, 1)
         recent = self.service.manage(self.host, 'status', self.fail)['recent']
         self.assertEqual((recent[0]['id'], recent[0]['state']), (out.receipt_id, 'complete'))
+
+    def test_single_task_enrollment(self):
+        self.provider.after_send = lambda: self.path.write_text('shipping')
+        out = self.execute()
+        self.assertEqual(out.decision, 'reported')
+        self.assertEqual(len(self.ask.forms), 1)
+        self.assertIn('implementation', self.ask.forms[0].scopes)
 
     def test_unchanged_and_skipped_checks(self):
         for i, checks in enumerate(([], [dict(command='test', outcome='not_run')])):

@@ -53,6 +53,12 @@ class ImplementContractTests(unittest.TestCase):
             with self.assertRaises(Blocked):
                 parse('delegate', edit_wire(), host)
 
+    def test_user_directed_edits_only(self):
+        for origin in ('controller', 'workflow'):
+            for plan in ({}, dict(plan='pl_' + 'a' * 32)):
+                with self.subTest(origin=origin, plan=plan), self.assertRaises(Blocked):
+                    parse('delegate', edit_wire() | plan | dict(origin=origin), self.host)
+
     def test_exact_paths(self):
         for name in ('', '.', 'a//b', './a', 'a/./b', '../file', '/file', 'dir/', '.git/config',
                      'a/.GIT/config', '*.py', 'f?le', '[a]', 'a\\b', 'x\ny', 'x\x00y'):
