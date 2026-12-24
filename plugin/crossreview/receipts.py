@@ -229,21 +229,30 @@ class Ledger:
         scope = _digest((job.kind, job.worktree_id, job.target_mode,
                          sorted(set(job.context_paths)), sorted(set(job.artifact_paths)),
                          sorted(job.artifacts), sorted(set(job.untracked_paths))))
-        stable = (('workflow', job.run, job.gate, job.round) if job.origin == 'workflow'
-                  else ('request', host.request_id) if host.request_id else None)
-        identity = _digest(stable) if stable else ''
+        identity = alternate = ''
+        if job.origin == 'workflow':
+            identity = _digest(('workflow', job.run, job.gate, job.round))
+        elif host.request_id:
+            identity = _digest(('request', host.request_id))
+            if job.kind == 'delegate':
+                # Investigations can share a turn with a user review. Switching
+                # origin on the same delegation must still recover its receipt.
+                alternate = _digest(('investigation', host.request_id))
+                if job.origin == 'controller':
+                    identity, alternate = alternate, identity
         destination = _digest(asdict(grant.dest))
         with self.store.transaction(exclusive=package is None and cancelled is not None) as con:
             con.row_factory = sqlite3.Row
             if self.store.vault_key(con) == grant.repo:
                 raise Blocked("vault_reserved")
             current = self.store.current_in_transaction(con, grant)
-            rows = con.execute(_ROWS + "WHERE repo=? AND (identity=? OR scope=?) ORDER BY created",
-                               (grant.repo, identity, scope)).fetchall()
+            rows = con.execute(_ROWS + "WHERE repo=? AND (identity=? OR scope=?) ORDER BY scope=? DESC, created",
+                               (grant.repo, identity, scope, scope)).fetchall()
             for row in rows:
                 state = self._recover(con, row)
                 same = bool(identity and row['identity'] == identity)
-                ambiguous = row['scope'] == scope and (not identity or not row['identity'])
+                ambiguous = row['scope'] == scope and (not identity or not row['identity']
+                                                       or row['identity'] == alternate)
                 if same or ambiguous:
                     # A local recovery uses the complete frozen inputs even if
                     # the external account or grant no longer exists.

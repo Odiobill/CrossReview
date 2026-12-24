@@ -85,6 +85,25 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual((duplicate.state, duplicate.receipt_id), ('pending', out.receipt_id))
         self.assertEqual(provider.prompt_count, 1)
 
+    def test_investigation_and_review_share_a_host_request(self):
+        review = (self.job, self.provider.text, 'open')
+        self.investigation()
+        investigation = (self.job, self.provider.text, 'delivered')
+        for first, second in ((investigation, review), (review, investigation)):
+            with self.subTest(first=first[0].kind):
+                self.host = replace(self.host, request_id=first[0].kind)
+                receipts = {}
+                for self.job, self.provider.text, decision in (first, second):
+                    out = self.execute()
+                    self.assertEqual(out.decision, decision)
+                    receipts[self.job.kind] = out.receipt_id
+                self.assertNotEqual(receipts['ordinary'], receipts['delegate'])
+                for job in (review[0], investigation[0], replace(investigation[0], origin='user')):
+                    repeat = self.other.execute(self.host, job, self.fail, Event())
+                    self.assertEqual((repeat.state, repeat.route, repeat.receipt_id),
+                                     ('pending', 'none', receipts[job.kind]))
+        self.assertEqual(self.provider.prompt_count, 4)
+
     def test_investigation_loses_consent_before_prompt(self):
         self.investigation()
         self.provider.before_prompt = self.disable

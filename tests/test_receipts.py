@@ -142,6 +142,25 @@ class ReceiptTests(unittest.TestCase):
         for value in (b'private purpose', b'private rubric', b'private source', b'private answer', b'private evidence'):
             self.assertNotIn(value, raw)
 
+    def test_switching_delegation_origin_does_not_repeat_a_request(self):
+        for origin, other in (('user', 'controller'), ('controller', 'user')):
+            with self.subTest(first=origin):
+                first = replace(JOB, kind='delegate', origin=origin, context_paths=(origin + '.py',))
+                repeat = replace(first, origin=other)
+                host = replace(HOST, request_id=origin)
+                claim = self.ledger.claim(self.grant, host, first, PACKAGE)
+                self.assertTrue(claim.owner)
+                for request in (host, replace(host, request_id=None)):
+                    duplicate = self.ledger.claim(self.grant, request, repeat, PACKAGE, fingerprint='changed')
+                    self.assertEqual((duplicate.owner, duplicate.id, duplicate.state), (False, claim.id, 'pending'))
+
+    def test_anonymous_investigation_blocks_matching_user_delegation_only(self):
+        job = replace(JOB, kind='delegate', origin='controller')
+        first = self.ledger.claim(self.grant, replace(HOST, request_id=None), job, PACKAGE)
+        repeat = self.ledger.claim(self.grant, HOST, replace(job, origin='user'), PACKAGE)
+        self.assertEqual((repeat.owner, repeat.id), (False, first.id))
+        self.assertTrue(self.ledger.claim(self.grant, HOST, JOB, PACKAGE).owner)
+
     def test_anonymous_reordered_paths_cannot_resubmit(self):
         host = replace(HOST, request_id=None)
         paths = ('a.py', 'b.py')
