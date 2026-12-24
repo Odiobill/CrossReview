@@ -10,32 +10,32 @@
 
 CrossReview is a Linux plugin for Codex. Ask Antigravity for an independent review, a read-only investigation or an implementation in your current checkout. Keep project procedures, decisions and preferences in an optional Git-backed Markdown vault you can edit in Obsidian.
 
-> **Local build** · [CrossReview v0.1.10 release candidate](docs/releases/0.1.10.md) · [Upgrade to the candidate](docs/releases/0.1.10.md#upgrade)
->
-> **Published** · [CrossReview v0.1.9](https://github.com/Odiobill/CrossReview/releases/tag/v0.1.9) · [Release notes and upgrades](docs/releases/0.1.9.md)
+> **[CrossReview v0.1.10](https://github.com/Odiobill/CrossReview/releases/tag/v0.1.10)** · [Release notes and upgrades](docs/releases/0.1.10.md)
 >
 > Designed for one developer on a trusted Linux machine. External access defaults off for each local repository. Editing needs separate permission. Antigravity uses your current sign-in and native worktree access. [Review the limits](#personal-approval-and-its-limits) before enabling it.
 
-**New in the candidate.** Balanced lets Codex initiate focused read-only investigations after repository consent. Resumable plans let you authorize named implementation work and continue it in a later chat. Both features require the local 0.1.10 candidate.
+**New in 0.1.10.** Balanced lets Codex initiate focused read-only investigations after repository consent. Resumable plans let you authorize named implementation work and continue it in a later chat. [Approvals from 0.1.9 need a new decision](#moving-to-balanced).
 
 ## Install in Codex
 
 You need Linux, Python 3.11 or newer, Git and a Codex client with plugin marketplace support. Doctor’s optional anonymous version check requires Bubblewrap (`bwrap`). No Python packages or changes to Superpowers are required.
 
-For a fresh installation of the published version from GitHub, run both commands in a terminal.
+For a fresh installation from GitHub, run both commands in a terminal.
 
 ```sh
 codex plugin marketplace add Odiobill/CrossReview
 codex plugin add crossreview@crossreview
 ```
 
-For a fresh installation of the **local candidate**, replace the first command with `codex plugin marketplace add /absolute/path/to/CrossReview` pointing to the candidate checkout. If CrossReview is already installed, follow the upgrade instructions for the [local candidate](docs/releases/0.1.10.md#upgrade) or the [published release](docs/releases/0.1.9.md#upgrade). Check the installed version with `codex plugin list --json`.
+To install from an existing checkout, replace the first command with `codex plugin marketplace add /absolute/path/to/CrossReview`. If CrossReview is already installed, [upgrade through the same marketplace](docs/releases/0.1.10.md#upgrade). Check the installed version with `codex plugin list --json`.
 
 Open a new Codex session in a disposable Git project with at least one commit and ask for `$crossreview doctor`. For external assignments, install the native Linux Antigravity CLI (agy 1.6.1), use its normal desktop sign-in, and make its trusted executable available on PATH. CrossReview recognizes the packaged `/usr/bin/agy` shim with `/usr/lib/antigravity-cli/agy`, or a native executable at a supported path such as `~/.local/bin/agy` or `/usr/local/bin/agy`. Install only one copy of CrossReview per profile.
 
 ### Moving to Balanced
 
 Close all older clients before upgrading. An existing 0.1.9 approval remains visible as `upgrade_required`. External assignments wait for one new decision covering controller-initiated read-only investigations. Ask “Initialize CrossReview for this project” or use `$crossreview enable`. Add “including implementation” to request editing too. An eligible user-requested external action can also offer the upgrade. Workflow gates alone and automatic investigations cannot. Accepting retains valid editing permission. Old plan labels carry no authority. Earlier clients cannot enforce these rules.
+
+Declining a combined upgrade that requests new editing access suppresses further editing offers. The profile stays `upgrade_required`, so an eligible review can still offer Balanced separately. Declining Balanced alone stops automatic upgrade offers. Use `$crossreview enable` to reconsider Balanced or `$crossreview enable_implementation` to request editing.
 
 ### Upgrading from 0.1.1
 
@@ -201,13 +201,13 @@ The offline suite uses synthetic repositories and a simulated provider. Scripted
 
 ### Native validation
 
-The revised 0.1.10 candidate completed a [signed-in two-chat Desktop trial](docs/validation/0.1.10-desktop-repeat.md) on a synthetic repository. The second chat recovered the plan, delegated test-file creation and closed the plan after verification. Both repository grants were then disabled. [Offline checks](docs/validation/0.1.10-permissions-offline.md) verified full-size approval messages. The live trial did not confirm how Desktop displayed the write request.
+See the [0.1.10 release checks](docs/validation/0.1.10-release.md) for the package digest and validation scope. In a [signed-in Desktop trial](docs/validation/0.1.10-desktop-repeat.md) of an earlier 0.1.10 build on a synthetic repository, the second chat recovered the plan, delegated test-file creation and closed the plan after verification. Both repository grants were then disabled. [Offline checks of that build](docs/validation/0.1.10-permissions-offline.md) verified full-size approval messages through the app-server. Whether Desktop displayed a separate write form remains unknown.
 
-The final 0.1.9 package passed [offline checks](docs/validation/0.1.9-offline.md). The earlier candidate passed [two signed-in Desktop reviews](docs/validation/0.1.9-desktop-live.md) on synthetic shipping changes before the final patch screening and Unicode checks. The correction review resolved the selected finding. The mixed review required Codex to verify a WebP image and a ZIP archive separately.
+[CrossReview v0.1.9](https://github.com/Odiobill/CrossReview/releases/tag/v0.1.9) passed [offline checks](docs/validation/0.1.9-offline.md). The earlier candidate passed [two signed-in Desktop reviews](docs/validation/0.1.9-desktop-live.md) on synthetic shipping changes before the final patch screening and Unicode checks. The correction review resolved the selected finding. The mixed review required Codex to verify a WebP image and a ZIP archive separately.
 
 The [0.1.8 verification](docs/validation/0.1.8-offline.md) used offline fixtures. In 0.1.7, a [signed-in Desktop trial](docs/validation/2026-12-23-writable-desktop-live.md) completed a writable shipping task with one prompt and no retries. Independent offline tests confirmed the fix. The [stock Codex synthetic checks](docs/validation/2026-12-23-writable-stock-codex.md) covered interactive CLI editing and interruption recovery with a simulated provider. The signed-in CLI trial was deliberately skipped. Recovery after a live interruption remains unverified. These observations apply to the build identified in each report.
 
-Run the native launch tests inside a network-disabled namespace. The offline suite uses synthetic ACP peers to check server version `1.6.1`, default mode, the requested model, usage updates and one-time permissions. The native candidate uses the selected checkout as both process and session working directory. Working-change selection compares Git index metadata and hashes raw candidate files when needed. Unrecognized index layouts or unmerged entries stop with `unsupported_index`. Submodule checks compare the recorded commit and checked-out HEAD. A changed gitlink or HEAD is unsupported, and edits inside a submodule at the same HEAD are outside the parent review. Untracked prompt inputs require explicit selection. Screening applies to selected material and cannot restrict what the CLI accesses.
+Run the native launch tests inside a network-disabled namespace. The offline suite uses synthetic ACP peers to check server version `1.6.1`, default mode, the requested model, usage updates and one-time permissions. CrossReview uses the selected checkout as both process and session working directory. Working-change selection compares Git index metadata and hashes raw candidate files when needed. Unrecognized index layouts or unmerged entries stop with `unsupported_index`. Submodule checks compare the recorded commit and checked-out HEAD. A changed gitlink or HEAD is unsupported, and edits inside a submodule at the same HEAD are outside the parent review. Untracked prompt inputs require explicit selection. Screening applies to selected material and cannot restrict what the CLI accesses.
 
 The [empty signed-in session](docs/validation/2026-12-23-empty-acp-session.md) used a disposable profile. The [subsequent synthetic review attempt](docs/validation/2026-12-23-synthetic-review.md) stopped after a usage notification, before sending a prompt. It produced no verdict and exhausted its authorization. The [native synthetic review](docs/validation/2026-12-23-native-synthetic-review.md) then completed one turn and found the intended shipping regression. At the time, CrossReview rejected the finding’s one-element evidence array. The updated rubric asks for a path string, and offline validation now accepts either that string or a one-element array containing the same exact path. A [signed-in repeat](docs/validation/2026-12-23-native-verdict-validation.md) returned the exact string and CrossReview accepted one major finding.
 
