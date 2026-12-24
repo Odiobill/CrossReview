@@ -133,8 +133,11 @@ class Store:
                 raise Blocked("state_unreadable")
             for suffix in ("-journal", "-wal", "-shm"):
                 sidecar = Path(str(self.path) + suffix)
-                if sidecar.exists() or sidecar.is_symlink():
+                try:
                     _private(sidecar)
+                except FileNotFoundError:
+                    # A concurrent SQLite commit can remove the journal.
+                    continue
             con = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True, isolation_level=None)
             # With a rollback journal, IMMEDIATE can still wait for readers at
             # COMMIT. For cancellable decisions, wait before the final check.

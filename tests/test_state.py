@@ -2,6 +2,7 @@ from pathlib import Path
 import tempfile
 from threading import Event
 import unittest
+from unittest.mock import patch
 
 from crossreview.contracts import Blocked
 from crossreview.provider import Destination, personal_destination
@@ -19,6 +20,57 @@ class StateTests(unittest.TestCase):
         self.other = Destination("google", "other", "gemini-4-neon-high")
         self.one = Store(self.path)
         self.two = Store(self.path)
+
+    def test_permission_check_during_journal_removal_at_commit(self):
+        grant = self.one.decide(self.one.begin(self.key, self.dest, "a", False), "accept")
+        journal = Path(str(self.path) + "-journal")
+        lstat = Path.lstat
+        with self.one.transaction() as writer:
+            writer.execute("INSERT INTO repositories VALUES ('other', 1, 1)")
+            self.assertTrue(journal.exists())
+
+            def commit_before_lookup(path):
+                if path == journal:
+                    writer.commit()
+                return lstat(path)
+
+            with patch.object(Path, "lstat", commit_before_lookup):
+                self.assertTrue(self.two.current(grant))
+            self.assertFalse(journal.exists())
+
+    def test_unsafe_sidecars_block_permission_checks(self):
+        target = self.path.with_name("target")
+        for suffix in ("-journal", "-wal", "-shm"):
+            sidecar = Path(str(self.path) + suffix)
+            with self.subTest(suffix=suffix):
+                sidecar.symlink_to(target)
+                with self.assertRaisesRegex(Blocked, "state_unreadable"):
+                    self.one.status(self.key, self.dest)
+                sidecar.unlink()
+                sidecar.touch()
+                sidecar.chmod(0o644)
+                with self.assertRaisesRegex(Blocked, "state_unreadable"):
+                    self.one.status(self.key, self.dest)
+                sidecar.chmod(0o600)
+                target.hardlink_to(sidecar)
+                with self.assertRaisesRegex(Blocked, "state_unreadable"):
+                    self.one.status(self.key, self.dest)
+                target.unlink()
+                sidecar.unlink()
+
+    def test_unreadable_sidecar_blocks_permission_checks(self):
+        journal = Path(str(self.path) + "-journal")
+        journal.touch(mode=0o600)
+        lstat = Path.lstat
+
+        def deny_lookup(path):
+            if path == journal:
+                raise PermissionError()
+            return lstat(path)
+
+        with patch.object(Path, "lstat", deny_lookup):
+            with self.assertRaisesRegex(Blocked, "state_unreadable"):
+                self.one.status(self.key, self.dest)
 
     def test_manual_enable_waits_for_disconnect(self):
         with self.one.transaction() as con:
