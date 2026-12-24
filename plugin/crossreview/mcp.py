@@ -8,7 +8,7 @@ from time import monotonic
 from typing import BinaryIO
 from uuid import uuid4
 
-from .contracts import Blocked, Host, Json, parse, schemas
+from .contracts import Blocked, Host, Json, WORKFLOW_FIELDS, parse, schemas
 from .provider import ProviderNotReady, readiness
 from .service import Service
 from .state import Challenge
@@ -80,6 +80,7 @@ repair_needed is partial success.
 Supply an independent basis for every create and reactivation. Keep vault facts out
 of external briefs and saved verdicts out of independent decisions. Current evidence wins."""
 DESCRIPTIONS = dict(review='Request an independent review of a specific revision or working change. '
+                           'For origin=workflow supply run, gate and round (initial round=0). '
                            'With repository consent, Antigravity gets native worktree and profile access.',
                     delegate='Explicit user requests only. Use kind=delegate for read-only investigations or drafts. '
                              'Use kind=implement for edits assigned to Antigravity for one task or named plan. '
@@ -330,7 +331,12 @@ class _Session:
             result = _result(dict(reason=exc.code, mode='personal', reasons=exc.reasons,
                                   readiness=readiness(exc.reasons)), True)
         except Blocked as exc:
-            result = _result(dict(reason=exc.code), True)
+            problem = dict(reason=exc.code)
+            if exc.code == 'workflow_identity_required':
+                missing = [key for key in WORKFLOW_FIELDS if key not in params['arguments']]
+                problem.update(missing=missing, hint='Supply run, gate and round=0 for the initial review. '
+                               'For corrections use the actual round. No assignment was submitted.')
+            result = _result(problem, True)
         except Exception:
             result = _result(dict(reason='service_failed'), True)
         with self.lock:

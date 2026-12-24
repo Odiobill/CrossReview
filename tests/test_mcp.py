@@ -109,6 +109,22 @@ class ProtocolTests(unittest.TestCase):
                   result=dict(action='accept', content=dict(refresh_quota=True)))
         return self.result(number)
 
+    def test_missing_workflow_round_explains_how_to_form_the_first_request(self):
+        self.init()
+        self.call(1, **dict(self.job, origin='workflow', run='demo', gate='spec'))
+        problem = self.result(1)
+        self.assertEqual(problem['reason'], 'workflow_identity_required')
+        self.assertEqual(problem.get('missing'), ['round'])
+        self.assertIn('round=0', problem['hint'])
+        self.assertEqual(self.forms, [])
+        self.assertEqual(self.provider.prompt_count, 0)
+        self.call(2, **dict(self.job, origin='workflow', round=1))
+        self.assertEqual(self.result(2)['missing'], ['run', 'gate'])
+        self.call(3, **dict(self.job, origin='workflow', run='demo', gate='spec', round=0))
+        self.answer()
+        self.assertEqual(self.result(3)['state'], 'complete')
+        self.assertEqual(self.provider.prompt_count, 1)
+
     def test_quota_local_by_default(self):
         self.init()
         for i, action in enumerate(('status', 'doctor'), 1):

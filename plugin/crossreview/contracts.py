@@ -72,6 +72,7 @@ class Outcome:
     metadata: Json | None = None
 
 
+WORKFLOW_FIELDS = ('run', 'gate', 'round')
 REVIEW_KINDS = ('ordinary', 'document', 'task', 'fix', 'branch')
 TEXT = {'type': 'string', 'minLength': 1}
 TEXT_ARRAY = {'type': 'array', 'items': TEXT}
@@ -102,7 +103,10 @@ def schemas() -> Json:
         'base': TEXT, 'head': TEXT, 'context_paths': TEXT_ARRAY,
         'criteria': TEXT_ARRAY, 'prior_findings': {'type': 'array', 'items': FINDING},
         'selected_ids': TEXT_ARRAY, 'deliverable': TEXT,
-        'run': TEXT, 'gate': TEXT, 'round': {'type': 'integer', 'minimum': 0},
+        'run': TEXT, 'gate': TEXT,
+        'round': {'type': 'integer', 'minimum': 0,
+                  'description': 'Required with run and gate for workflow reviews. '
+                                 'Use 0 for the initial review and the correction round for rechecks.'},
         'external_only': {'type': 'boolean'}, 'untracked_paths': TEXT_ARRAY,
         'artifact_paths': TEXT_ARRAY,
         'artifacts': {'type': 'object', 'additionalProperties': False, 'required': [],
@@ -213,7 +217,7 @@ def parse(tool: str, args: Json, host: Host) -> Assignment:
     if tool == 'delegate' and origin != 'user':
         raise Blocked('explicit_request_required')
     if origin == 'workflow':
-        if not all(key in args for key in ('run', 'gate', 'round')):
+        if not all(key in args for key in WORKFLOW_FIELDS):
             raise Blocked('workflow_identity_required')
     for key in ('base', 'head'):
         if key in args:

@@ -46,7 +46,9 @@ Default to the host's primary checkout. When the workflow explicitly selects ano
 
 ## Independent reviews and read-only delegation
 
-Preserve actual workflow gates, criteria, records, fix rounds and final review. Superpowers is optional and unmodified.
+Preserve actual workflow gates, criteria, records, fix rounds and final review. Superpowers is optional and unmodified. For every `origin=workflow` review, supply a stable `run`, `gate` and integer `round`. Use `round=0` for the first review and the actual correction number for each recheck. Keep the same identity for the same attempt. An identity error happens before submission and grants no fallback.
+
+For rechecks, ask for the JSON object defined in CrossReview's rubric, including exactly one disposition for each selected ID. Keep prose or table formatting for the local presentation of validated results. A malformed reply is not a verdict. Never retry a sent prompt automatically.
 
 - For a design or plan, use the exact document snapshot, relevant constraints and rubric, preserving its original output contract including questions-only checks.
 - For a task, use the recorded base through the completed head, brief, global constraints, report and cumulative review package. Preserve separate spec and quality verdicts, evidence and severity. Earlier corrections remain in the original range.

@@ -358,12 +358,13 @@ class Service:
                 raise Blocked('model_mismatch')
             result = assess(job, reply, snapshot.tracked | package.files.keys() | snapshot.before.keys())
             if result.state != 'complete':
-                raise Blocked('invalid_response')
-            accepted = dict(metadata, report_digest=sha256(reply.text.encode()).hexdigest())
-            result = replace(result, receipt_id=claim.id, metadata=accepted)
-            if authorized() and self.ledger.finish(claim, result, cancelled=cancel.is_set):
-                return result
-            reason = 'authorization_withdrawn'
+                reason = ('invalid_response', *result.limitations)
+            else:
+                accepted = dict(metadata, report_digest=sha256(reply.text.encode()).hexdigest())
+                result = replace(result, receipt_id=claim.id, metadata=accepted)
+                if authorized() and self.ledger.finish(claim, result, cancelled=cancel.is_set):
+                    return result
+                reason = 'authorization_withdrawn'
         except Blocked as error:
             if isinstance(error, ProviderNotReady):
                 readiness_reasons = error.reasons

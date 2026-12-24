@@ -429,6 +429,26 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.execute().state, 'pending')
         self.assertEqual(self.provider.prompt_count, 1)
 
+    def test_markdown_recheck_has_safe_diagnostic_and_one_fallback(self):
+        run(self.repo.root, 'commit', '-qam', 'correction')
+        (self.repo.root / 'fix.md').write_text('Return a table of updated findings.')
+        self.job = replace(case('fix'), base=self.repo.head, head='HEAD', context_paths=(),
+                           artifacts=(('fix_report', 'fix.md'),), round=1)
+        self.provider.text = '### Verdict\n| ID | Result |\n| F1 | private-marker |'
+        result = self.execute()
+        self.assertEqual((result.state, result.route, result.decision), ('fallback', 'native', None))
+        self.assertIn('invalid_response', result.limitations)
+        self.assertIn('invalid_json', result.limitations)
+        self.assertNotIn('private-marker', repr(result))
+        self.assertEqual(self.execute(self.other).state, 'pending')
+        self.assertEqual(self.provider.prompt_count, 1)
+
+    def test_invalid_contract_is_distinct_from_non_json(self):
+        self.provider.text = '{"kind":"ordinary","decision":"approve"}'
+        result = self.execute()
+        self.assertIn('contract_mismatch', result.limitations)
+        self.assertIsNone(result.decision)
+
     def test_post_launch_fallback_never_claims_unsent(self):
         self.provider.text = 'invalid'
         result = self.execute()

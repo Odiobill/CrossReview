@@ -122,6 +122,18 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(prompt['assignment']['target_mode'], 'draft')
         self.assertEqual(prompt['assignment']['kind'], 'delegate')
 
+    def test_fix_prompt_leads_with_format_before_conflicting_artifact(self):
+        (self.repo / 'file.txt').write_text('corrected')
+        run(self.repo, 'commit', '-qam', 'fix')
+        (self.repo / 'report.md').write_text('Reply with a Markdown table.')
+        job = replace(case('fix'), base=self.base, head='HEAD', context_paths=(),
+                      artifacts=(('fix_report', 'report.md'),))
+        prompt = json.loads(prepare(self.snapshot(job), job).prompt)
+        self.assertEqual(next(iter(prompt)), 'answer_format')
+        self.assertIn('JSON', prompt['answer_format'])
+        self.assertIn('rubric', prompt['answer_format'])
+        self.assertIn('Markdown table', prompt['artifacts']['report.md'])
+
     def test_quoted_credentials_in_assignment(self):
         quoted = '"password": "synthetic-password-value"'
         for job in (replace(self.job, purpose=quoted),
