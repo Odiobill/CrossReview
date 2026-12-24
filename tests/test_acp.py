@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from crossreview.acp import _Transport, _permission_details, run_turn
+from crossreview.acp import _Transport, _render_permission, run_turn
 from crossreview.contracts import Blocked
 from crossreview.provider import Destination
 from crossreview.screen import Package
@@ -410,9 +410,65 @@ class ACPTest(unittest.TestCase):
                      ask_permission=lambda details, *_: forms.append(json.loads(details)) or "accept")
         self.assertEqual([form.get("content") for form in forms], [[diff], [diff]])
 
+    def test_new_file_permission_shows_the_complete_body_once(self):
+        body = 'def test_postage():\n    assert postage(5000, 0) == 0\n'.ljust(2272)
+        path = "test_postage.py"
+        for key, text in (("content", body), ("CodeContent", body * 5)):
+            with self.subTest(key=key):
+                raw = {key: text, "path": path, "overwrite": False}
+                diff = dict(type="diff", path=path, oldText=None, newText=text, extra="keep")
+                call = dict(toolCallId="write", kind="edit", title="Create test", rawInput=raw,
+                            locations=[dict(path=path)], content=[diff, dict(type="other", data="also keep")])
+                forms = []
+                self.execute(script([permission(10, call)]), account=None,
+                             ask_permission=lambda details, *_: forms.append(details) or "decline")
+                self.assertEqual(len(forms), 1)
+                self.assertLessEqual(len(forms[0]), 16384)
+                shown = json.loads(forms[0])
+                self.assertEqual(shown["rawInput"], raw)
+                self.assertEqual(shown["identicalFields"], {"content[0].newText": f"rawInput.{key}"})
+                self.assertNotIn("newText", shown["content"][0])
+                self.assertEqual(shown["content"][0], dict(type="diff", path=path, oldText=None, extra="keep"))
+                self.assertEqual(shown["content"][1], call["content"][1])
+                self.assertEqual(shown["locations"], call["locations"])
+
+    def test_distinct_edit_values_and_small_duplicates_are_preserved(self):
+        for raw, proposed in (("same", "same"), ("x" * 5000, "x" * 4999 + " ")):
+            call = dict(title="Edit", rawInput=dict(content=raw),
+                        content=[dict(type="diff", path="a", newText=proposed)])
+            shown, reason = _render_permission(call)
+            self.assertIsNone(reason)
+            self.assertEqual(json.loads(shown), call)
+
+    def test_edit_reference_cannot_displace_details_or_mutate_the_request(self):
+        diff = dict(type="diff", path="a", newText="ok", oldText="")
+        call = dict(kind="edit", rawInput=dict(content="ok"), content=[diff])
+        diff["oldText"] = "x" * (16384 - len(json.dumps(call, indent=2)))
+        shown, reason = _render_permission(call)
+        self.assertIsNone(reason)
+        self.assertEqual(json.loads(shown), call)
+        self.assertEqual(diff["newText"], "ok")
+
+    def test_malformed_diff_does_not_get_a_larger_permission_form(self):
+        call = dict(kind="execute", rawInput=dict(command="x" * 4500),
+                    content=[dict(type="diff", path="a")])
+        self.assertEqual(_render_permission(call), (None, "permission_details_too_large"))
+
+    def test_permission_limits_apply_to_complete_escaped_json(self):
+        for kind, limit in (("read", 4096), ("execute", 4096), ("edit", 16384)):
+            with self.subTest(kind=kind):
+                call = dict(kind=kind, rawInput=dict(content="\U0001f601" * 300))
+                call["rawInput"]["content"] += "x" * (limit - len(json.dumps(call, indent=2)))
+                shown, reason = _render_permission(call)
+                self.assertIsNone(reason)
+                self.assertEqual(len(shown), limit)
+                self.assertEqual(json.loads(shown), call)
+                call["rawInput"]["content"] += "x"
+                self.assertEqual(_render_permission(call), (None, "permission_details_too_large"))
+
     def test_oversized_edit_cannot_elicit(self):
         call = dict(toolCallId="edit", title="Edit", locations=[dict(path="a")],
-                    content=[dict(type="diff", path="a", newText="x" * 4096)])
+                    content=[dict(type="diff", path="a", newText="x" * 16384)])
         reply = self.execute(script([permission(10, call)]), account=None,
                              ask_permission=lambda *_: self.fail("oversized edit"))
         self.assertEqual(reply.text, "done")
@@ -426,7 +482,8 @@ class ACPTest(unittest.TestCase):
             with self.subTest(kind=type(value).__name__):
                 tracemalloc.start()
                 try:
-                    self.assertIsNone(_permission_details(dict(title="Run", rawInput=value)))
+                    result = _render_permission(dict(kind="edit", title="Edit", rawInput=value))
+                    self.assertEqual(result, (None, "permission_details_too_large"))
                     self.assertLess(tracemalloc.get_traced_memory()[1], 1024 * 1024)
                 finally:
                     tracemalloc.stop()
@@ -438,6 +495,7 @@ class ACPTest(unittest.TestCase):
                         dict(rawInput=[dict(command="  ")]), dict(rawInput=dict(args=[{}, []]))):
             with self.subTest(details=details):
                 call = dict(details, toolCallId="bad", kind="execute")
+                self.assertEqual(_render_permission(call), (None, "permission_details_invalid"))
                 reply = self.execute(script([permission(10, call)]), account=None,
                                      ask_permission=lambda *_: self.fail("no meaningful details"))
                 self.assertEqual(reply.text, "done")

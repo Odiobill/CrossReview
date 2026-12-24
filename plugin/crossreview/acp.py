@@ -23,6 +23,7 @@ from .screen import Package
 MAX_FRAME = 40 * 1024 * 1024
 MAX_REPLY = 1024 * 1024
 MAX_PERMISSION = 4096
+MAX_EDIT_PERMISSION = 16384
 AskPermission = Callable[[str, float, Callable[[], bool]], str]
 
 
@@ -189,29 +190,68 @@ def _display_budget(value: object, remaining: int, depth: int = 0) -> int:
     return remaining
 
 
-def _permission_details(call: Json) -> str | None:
-    if _display_budget(call, MAX_PERMISSION) < 0:
-        return None
+def _is_diff(item: object) -> bool:
+    return (isinstance(item, dict) and item.get('type') == 'diff'
+            and _nonblank(item.get('path')) and isinstance(item.get('newText'), str))
+
+
+def _share_edit_text(call: Json, content: list) -> Json:
+    # Only use simple field names so references cannot be confused with nested paths.
+    raw = call.get('rawInput')
+    if not isinstance(raw, dict):
+        return call
+    # Reserve room for the identicalFields label and reference syntax. A short
+    # literal is clearer and must never be replaced by a longer reference.
+    fields = {text: key for key, text in raw.items()
+              if isinstance(text, str) and len(text) > len(key) + 80
+              and key.isascii() and key.isidentifier()}
+    matches = {}
+    shown = content.copy()
+    for index, item in enumerate(content):
+        if _is_diff(item) and (key := fields.get(item['newText'])):
+            matches[f'content[{index}].newText'] = f'rawInput.{key}'
+            shown[index] = item.copy()
+            del shown[index]['newText']
+    return dict(call, content=shown, identicalFields=matches) if matches else call
+
+
+def _format_permission(call: Json, remaining: int) -> str | None:
+    parts = []
+    for part in json.JSONEncoder(indent=2, allow_nan=False).iterencode(call):
+        remaining -= len(part)
+        if remaining < 0:
+            return None
+        parts.append(part)
+    return ''.join(parts)
+
+
+def _render_permission(call: Json) -> tuple[str | None, str | None]:
+    # Bound traversal and escaping even before checking for a repeated file body.
+    if _display_budget(call, 2 * MAX_EDIT_PERMISSION) < 0:
+        return None, 'permission_details_too_large'
     title = call.get('title')
     locations = call.get('locations') or []
     if (title is not None and not _nonblank(title)
             or not isinstance(locations, list)
             or any(not isinstance(loc, dict) or not _nonblank(loc.get('path')) for loc in locations)):
-        return None
+        return None, 'permission_details_invalid'
     if not (title or _has_input_text(call.get('rawInput'))):
-        return None
+        return None, 'permission_details_invalid'
     # Keep every action detail visible. Do not elicit on truncated commands or edits.
-    parts = []
-    remaining = MAX_PERMISSION
     try:
-        for part in json.JSONEncoder(indent=2, allow_nan=False).iterencode(call):
-            remaining -= len(part)
-            if remaining < 0:
-                return None
-            parts.append(part)
+        details = _format_permission(call, MAX_PERMISSION)
+        if details is None:
+            content = call.get('content')
+            content = content if isinstance(content, list) else []
+            if call.get('kind') == 'edit' or any(map(_is_diff, content)):
+                details = _format_permission(_share_edit_text(call, content), MAX_EDIT_PERMISSION)
     except ValueError:
-        return None
-    return ''.join(parts)
+        return None, 'permission_details_invalid'
+    return (details, None) if details else (None, 'permission_details_too_large')
+
+
+def _permission_details(call: Json) -> str | None:
+    return _render_permission(call)[0]
 
 
 def _once_option(options: object) -> str | None:
