@@ -409,7 +409,7 @@ class Ledger:
                 if state == 'revoked':
                     self._owners(con, repo.key, plan_id)
                 row = self._plan(con, repo, plan_id)
-            return self.plans.describe(con, repo, row, edit)
+            return self.plans.describe(con, row, edit, {})
 
     @staticmethod
     def _anchor(con, repo, plan_id, cursor):
@@ -437,35 +437,49 @@ class Ledger:
             task['write_paths'] = json.loads(row['write_paths'])
         return task
 
-    def _summary(self, con, repo, row, edit, *, compact=False):
-        info = self.plans.describe(con, repo, row, edit, compact=compact)
+    def _summary(self, con, row, edit, inspections, *, compact=False):
+        info = self.plans.describe(con, row, edit, inspections, compact=compact)
         latest = con.execute(_ROWS + "WHERE plan_id=? ORDER BY plan_tasks.rowid DESC LIMIT 1",
                              (row['id'],)).fetchone()
         info['last_task'] = self._task(con, latest, compact=True) if latest else None
         return info
 
     def active_plans(self, repo: Repo) -> dict:
-        with self._plan_transaction(repo) as (con, edit):
-            rows = con.execute("SELECT * FROM plans WHERE repo=? AND state='active' ORDER BY rowid DESC LIMIT ?",
+        def active(con):
+            return con.execute("SELECT * FROM plans WHERE repo=? AND state='active' ORDER BY rowid DESC LIMIT ?",
                                (repo.key, _ACTIVE_PAGE + 1)).fetchall()
-            return dict(active_plans=[self._summary(con, repo, row, edit, compact=True)
+
+        with self._plan_transaction(repo) as (con, _):
+            page = active(con)[:_ACTIVE_PAGE]
+        inspections = self.plans.inspect_targets(repo, page)
+        with self._plan_transaction(repo) as (con, edit):
+            rows = active(con)
+            return dict(active_plans=[self._summary(con, row, edit, inspections, compact=True)
                                       for row in rows[:_ACTIVE_PAGE]],
                         active_plans_truncated=len(rows) > _ACTIVE_PAGE)
 
     def plan_status(self, repo: Repo, plan_id: str | None = None, cursor: str | None = None) -> dict:
-        with self._plan_transaction(repo) as (con, edit):
+        # Freeze the page of immutable IDs, but refresh all mutable lifecycle
+        # and receipt state after inspection so concurrent withdrawals win.
+        with self._plan_transaction(repo) as (con, _):
             if plan_id is None:
                 anchor = self._anchor(con, repo, None, cursor)
-                rows = con.execute("SELECT * FROM plans WHERE repo=? AND (? IS NULL OR rowid<?) "
+                page = con.execute("SELECT * FROM plans WHERE repo=? AND (? IS NULL OR rowid<?) "
                                    "ORDER BY rowid DESC LIMIT ?", (repo.key, anchor, anchor, _PAGE + 1)).fetchall()
-                return dict(plans=[self._summary(con, repo, row, edit) for row in rows[:_PAGE]],
-                            next_cursor=rows[_PAGE - 1]['id'] if len(rows) > _PAGE else None)
+            else:
+                page = [self._plan(con, repo, plan_id)]
+                anchor = self._anchor(con, repo, plan_id, cursor)
+        inspections = self.plans.inspect_targets(repo, page[:_PAGE])
+        with self._plan_transaction(repo) as (con, edit):
+            if plan_id is None:
+                plans = [self._summary(con, self._plan(con, repo, row['id']), edit, inspections)
+                         for row in page[:_PAGE]]
+                return dict(plans=plans, next_cursor=page[_PAGE - 1]['id'] if len(page) > _PAGE else None)
             plan = self._plan(con, repo, plan_id)
-            anchor = self._anchor(con, repo, plan_id, cursor)
             rows = con.execute(_ROWS + "WHERE plan_id=? AND (? IS NULL OR plan_tasks.rowid<?) "
                                "ORDER BY plan_tasks.rowid DESC LIMIT ?",
                                (plan_id, anchor, anchor, _PAGE + 1)).fetchall()
-            return dict(self.plans.describe(con, repo, plan, edit),
+            return dict(self.plans.describe(con, plan, edit, inspections),
                         tasks=[self._task(con, row) for row in rows[:_PAGE]],
                         next_cursor=rows[_PAGE - 1]['id'] if len(rows) > _PAGE else None)
 

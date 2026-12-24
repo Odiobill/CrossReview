@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier, Event
 import unittest
+from unittest.mock import patch
 
 from crossreview.contracts import Blocked, Host
 from crossreview.plans import PlanTerms
@@ -43,6 +44,45 @@ class PlanReceipts(unittest.TestCase):
 
     def claim(self, job, ledger=None, repo=None):
         return (ledger or self.ledger).claim_edit(self.grant, repo or self.repo, job, PACKAGE, 'before')
+
+    def disable_during_inspection(self, query, *args):
+        inspecting, resume = Event(), Event()
+        other = Store(self.store.path)
+
+        def delayed_resolve(root, worktree_id):
+            inspecting.set()
+            if not resume.wait(10):
+                raise TimeoutError('inspection was never released')
+            return resolve(root, worktree_id)
+
+        with patch('crossreview.plans.resolve', delayed_resolve), ThreadPoolExecutor(2) as pool:
+            status = pool.submit(query, self.repo, *args)
+            try:
+                self.assertTrue(inspecting.wait(5))
+                disable = pool.submit(other.disable_implementation, self.repo.key)
+                disable.result(timeout=1)
+                self.assertFalse(other.current(self.grant))
+            finally:
+                resume.set()
+            return status.result(timeout=5)
+
+    def test_active_inspection_allows_immediate_disable(self):
+        result = self.disable_during_inspection(self.ledger.active_plans)
+        self.assertEqual(result, dict(active_plans=[], active_plans_truncated=False))
+
+    def test_history_inspection_allows_immediate_disable(self):
+        result = self.disable_during_inspection(self.ledger.plan_status)
+        plan, = result['plans']
+        self.assertEqual(plan['state'], 'invalidated')
+        self.assertFalse(plan['applicable'])
+
+    def test_task_inspection_allows_immediate_disable(self):
+        owner = self.claim(self.job)
+        result = self.disable_during_inspection(self.ledger.plan_status, self.job.plan)
+        self.assertEqual(result['state'], 'invalidated')
+        self.assertFalse(result['applicable'])
+        self.assertEqual(result['tasks'][0]['state'], 'revoked')
+        self.ledger.release(owner)
 
     def test_plan_claim_once(self):
         barrier = Barrier(2)

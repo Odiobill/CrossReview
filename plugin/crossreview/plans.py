@@ -141,9 +141,13 @@ class Plans:
 
     def require_current(self, con, repo: Repo, plan_id: str, grant: Grant) -> None:
         self.require_active(con, plan_id, grant)
-        if repo.key != grant.repo:
-            raise Blocked('plan_checkout_changed')
         terms, checkout = con.execute("SELECT terms, target FROM plans WHERE id=?", (plan_id,)).fetchone()
+        self._match(repo, grant.repo, terms, checkout)
+
+    @staticmethod
+    def _match(repo, key, terms, checkout):
+        if repo.key != key:
+            raise Blocked('plan_checkout_changed')
         approved = PlanTarget(**json.loads(checkout))
         approved.require_match(target(repo, PlanTerms(**json.loads(terms))))
 
@@ -155,17 +159,40 @@ class Plans:
         repo = resolve(Path(approved.root), approved.worktree_id)
         self.require_current(con, repo, plan_id, grant)
 
-    def describe(self, con, repo: Repo, row, edit: Grant, *, compact=False) -> dict:
-        """Authority and eligibility are separate. Inspect the selected checkout, not the caller's."""
+    def inspect_targets(self, repo: Repo, rows) -> dict[str, str | None]:
+        """Inspect immutable bindings outside SQLite. Share Git resolution only within this page."""
+        selected = {}
+        reasons = {}
+        for row in rows:
+            if row['state'] != 'active':
+                continue
+            worktree = json.loads(row['target'])['worktree_id']
+            if worktree not in selected:
+                try:
+                    selected[worktree] = resolve(repo.root, worktree)
+                except Blocked as exc:
+                    selected[worktree] = exc.code
+            checkout = selected[worktree]
+            if isinstance(checkout, str):
+                reasons[row['id']] = checkout
+                continue
+            try:
+                self._match(checkout, repo.key, row['terms'], row['target'])
+                reasons[row['id']] = None
+            except Blocked as exc:
+                reasons[row['id']] = exc.code
+        return reasons
+
+    def describe(self, con, row, edit: Grant, inspections, *, compact=False) -> dict:
+        """Recheck stored authority after Git inspection. Newly listed grants need a fresh inspection."""
         terms = json.loads(row['terms'])
         checkout = json.loads(row['target'])
         state = row['state']
         reason = state
         if state == 'active':
             try:
-                selected = resolve(repo.root, checkout['worktree_id'])
-                self.require_current(con, selected, row['id'], edit)
-                reason = None
+                self.require_active(con, row['id'], edit)
+                reason = inspections.get(row['id'], 'plan_status_changed')
             except Blocked as exc:
                 reason = exc.code
         detail = dict(plan_id=row['id'], state=state, created=row['created'], closed=row['closed'],
