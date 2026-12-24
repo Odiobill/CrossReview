@@ -49,8 +49,8 @@ def _text(data: bytes, limit: int = MAX_FILE_BYTES) -> str:
         raise Blocked('unsupported_disclosure') from exc
     if any(ord(char) < 32 and char not in '\t\r\n' for char in value):
         raise Blocked('unsupported_disclosure')
-    # Reports may quote a patch in a diff or embed it as a JSON string.
-    if re.search(r'GIT binary patch[ \t]*(?:\r?\n|(?:\\+r)?\\+n)', value):
+    # Reports can contain raw diffs, JSON strings or arrays of individual diff lines.
+    if re.search(r'GIT binary patch[ \t]*(?:\r?\n|(?:\\+r)?\\+n|\\*"\s*,)', value):
         raise Blocked('unsupported_disclosure')
     if SECRET.search(value):
         raise Blocked('suspected_secret')

@@ -90,9 +90,23 @@ class ScreenTests(unittest.TestCase):
         report.write_text('Some commits include a GIT binary patch marker.\n')
         prepare(self.snapshot(job), job)
         patch = 'diff --git a/image b/image\r\nGIT binary patch\r\nliteral 100\r\n'
-        for content in (patch, json.dumps({'diff': patch}), '-GIT binary patch\n-delta 24\n'):
+        for content in (patch, json.dumps({'diff': patch}), json.dumps(patch.splitlines()),
+                        '-GIT binary patch\n-delta 24\n'):
             report.write_text(content)
             with self.subTest(content=content), self.assertRaisesRegex(Blocked, 'unsupported_disclosure'):
+                prepare(self.snapshot(job), job)
+
+    def test_binary_patch_in_json_line_array_is_blocked(self):
+        (self.repo / 'file.txt').write_text('updated\n')
+        (self.repo / 'image').write_bytes(b'\0synthetic pixels')
+        run(self.repo, 'add', '.')
+        run(self.repo, 'commit', '-qm', 'mixed')
+        patch = run(self.repo, 'diff', '--binary', self.base, 'HEAD').decode().splitlines()
+        self.assertIn('GIT binary patch', patch)
+        job = replace(self.job, artifact_paths=('report.json',))
+        for report in (patch, {'diff': patch}, {'report': json.dumps(patch)}):
+            (self.repo / 'report.json').write_text(json.dumps(report, indent=2))
+            with self.subTest(report=type(report)), self.assertRaisesRegex(Blocked, 'unsupported_disclosure'):
                 prepare(self.snapshot(job), job)
 
     def test_large_binary_inventory_stops_before_turn(self):

@@ -112,6 +112,18 @@ class VerdictTests(unittest.TestCase):
                 self.assertEqual((result.state, result.decision, result.limitations),
                                  ('invalid', None, (reason,)))
 
+    def test_provider_claim_must_be_valid_unicode(self):
+        fixtures = json.loads((Path(__file__).parent / 'fixtures/replies.json').read_text())
+        body = fixtures['ordinary']['positive']['body']
+        job = Assignment('ordinary', 'review', 'user', None, 'committed', None, None,
+                         ('src.py',), (), (), (), 'report')
+        for claim, state in (('Checked \U0001f600', 'complete'), ('\ud800', 'invalid')):
+            body['dimensions']['conclusion']['claim'] = claim
+            result = assess(job, Reply(json.dumps(body), 'model', 'end_turn'))
+            self.assertEqual(result.state, state)
+            if state == 'invalid':
+                self.assertEqual(result.limitations, ('contract_mismatch',))
+
     def test_exact_references_and_duplicate_json(self):
         fixtures = json.loads((Path(__file__).parent / 'fixtures/replies.json').read_text())
         body = fixtures['ordinary']['positive']['body']

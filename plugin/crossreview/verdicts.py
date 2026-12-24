@@ -96,6 +96,7 @@ def _keys(value, keys):
 def _text(value):
     if not isinstance(value, str) or not value.strip() or len(value) > 65536:
         raise ValueError('invalid text')
+    value.encode('utf-8')  # Reject unpaired surrogates decoded from JSON escapes.
     return value
 
 
@@ -107,10 +108,6 @@ def _array(value):
 
 def implementation_report(reply: 'Reply') -> dict:
     """Validate the peer's bounded report independently of local observation."""
-    def text(value):
-        _text(value).encode('utf-8')  # reject unpaired JSON surrogates
-        return value
-
     try:
         if (reply.status != 'end_turn' or not isinstance(reply.text, str)
                 or len(reply.text.encode('utf-8')) > 1024 * 1024):
@@ -119,19 +116,19 @@ def implementation_report(reply: 'Reply') -> dict:
         _keys(data, ('kind', 'status', 'summary', 'changed_paths', 'checks', 'limitations'))
         if data['kind'] != 'implement' or data['status'] not in ('changed', 'unchanged', 'partial'):
             raise ValueError
-        text(data['summary'])
+        _text(data['summary'])
         paths = _array(data['changed_paths'])
         for path in paths:
-            implementation_path(text(path))
+            implementation_path(_text(path))
         if len(set(paths)) != len(paths):
             raise ValueError
         for limitation in _array(data['limitations']):
-            text(limitation)
+            _text(limitation)
         checks = _array(data['checks'])
         explain = not checks or data['status'] == 'partial'
         for check in checks:
             _keys(check, ('command', 'outcome'))
-            text(check['command'])
+            _text(check['command'])
             if check['outcome'] not in ('passed', 'failed', 'not_run'):
                 raise ValueError
             explain |= check['outcome'] == 'not_run'
