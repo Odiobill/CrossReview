@@ -24,7 +24,7 @@ class PluginTests(unittest.TestCase):
             source_version = json.loads(source.read_text())['version']
             self.assertEqual(manifest['name'], 'crossreview')
             self.assertEqual(manifest['version'], source_version)
-            self.assertEqual(manifest['version'], '0.1.8')
+            self.assertEqual(manifest['version'], '0.1.9')
             self.assertIn('personal', manifest['description'].lower())
             self.assertIn('consent', manifest['interface']['longDescription'].lower())
             self.assertRegex(source_version, r'\A(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}\Z')
@@ -60,7 +60,9 @@ class PluginTests(unittest.TestCase):
         manifest = json.loads((stage / '.codex-plugin/plugin.json').read_text())
         readme = (Path(__file__).resolve().parents[1] / 'README.md').read_text()
         release = 'v' + manifest['version']
-        self.assertIn(f'[CrossReview {release}](https://github.com/Odiobill/CrossReview/releases/tag/{release})', readme)
+        notes = f"docs/releases/{manifest['version']}.md"
+        self.assertIn(f'[CrossReview {release}]({notes})', readme)
+        self.assertTrue((Path(__file__).resolve().parents[1] / notes).is_file())
         for document in (manifest['description'], manifest['interface']['longDescription'],
                          (stage / 'skills/crossreview/SKILL.md').read_text(), readme):
             for term in ('consent', 'repository', 'default'):

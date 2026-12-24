@@ -10,7 +10,9 @@
 
 CrossReview is a Linux plugin for Codex. Ask Antigravity for an independent review, a read-only investigation or an implementation in your current checkout. Keep project procedures, decisions and preferences in an optional Git-backed Markdown vault you can edit in Obsidian.
 
-> **[CrossReview v0.1.8](https://github.com/Odiobill/CrossReview/releases/tag/v0.1.8)** · [Release notes and upgrades](docs/releases/0.1.8.md)
+> **[CrossReview v0.1.9](docs/releases/0.1.9.md)** · Local release candidate
+>
+> Published release · **[CrossReview v0.1.8](https://github.com/Odiobill/CrossReview/releases/tag/v0.1.8)** · [Release notes and upgrades](docs/releases/0.1.8.md)
 >
 > Designed for one developer on a trusted Linux machine. External access defaults off for each local repository. Editing needs separate permission. Antigravity uses your current sign-in and native worktree access. [Review the limits](#personal-approval-and-its-limits) before enabling it.
 
