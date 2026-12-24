@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
+import re
 import shutil
 from threading import Event, Lock, Thread
 from time import monotonic
@@ -26,6 +27,16 @@ from .state import Challenge, Grant, Store
 from .verdicts import assess
 
 Ask = Callable[[Challenge], str]
+
+# Action-specific required and optional fields, shared with MCP discovery.
+PLAN_FIELDS = {
+    'authorize_plan': (('name', 'scope', 'completion', 'request_id'), ('document', 'worktree_id')),
+    'plan_status': ((), ('plan_id', 'cursor')),
+    'complete_plan': (('plan_id',), ()),
+    'revoke_plan': (('plan_id',), ()),
+}
+PLAN_PATTERNS = dict(worktree_id='^[0-9a-f]{64}$', plan_id='^pl_[0-9a-f]{32}$',
+                     cursor='^(pl_)?[0-9a-f]{32}$')
 
 
 def _result(state, reason: str | tuple[str, ...], receipt=None, metadata=None, *, unsent=False):
@@ -204,6 +215,26 @@ class Service:
         finally:
             self._quota_refresh_lock.release()
 
+    def manage_plan(self, host: Host, action: str, fields: Json, ask: Ask, cancel: Event) -> Json:
+        if host.role not in (None, 'main'):
+            raise Blocked('restricted_controller')
+        if not isinstance(action, str) or action not in PLAN_FIELDS or not isinstance(fields, dict):
+            raise Blocked('invalid_arguments')
+        required, optional = PLAN_FIELDS[action]
+        if not set(required) <= fields.keys() <= set(required + optional):
+            raise Blocked('invalid_arguments')
+        for key, value in fields.items():
+            if (not isinstance(value, str) or not value.strip()
+                    or (key in PLAN_PATTERNS and not re.fullmatch(PLAN_PATTERNS[key], value))):
+                raise Blocked('invalid_arguments')
+        if action == 'authorize_plan':
+            terms = PlanTerms(fields['name'], fields['scope'], fields['completion'], fields.get('document'))
+            return self.authorize_plan(host, terms, fields['request_id'], fields.get('worktree_id'), ask, cancel)
+        repo = resolve(host.primary, None)
+        if action == 'plan_status':
+            return self.ledger.plan_status(repo, fields.get('plan_id'), fields.get('cursor'))
+        return self.ledger.close_plan(repo, fields['plan_id'], action)
+
     def manage(self, host: Host, action: str, ask: Ask, *, refresh_quota: bool = False,
                ask_quota: Callable[[], str] | None = None, cancel: Event | None = None) -> Json:
         if type(refresh_quota) is not bool or (refresh_quota and action not in ('status', 'doctor')):
@@ -260,6 +291,17 @@ class Service:
             else:
                 result['version_check'] = dict(state='verified' if status.version else 'unavailable')
         if action in ('status', 'doctor'):
+            try:
+                result.update(self.ledger.active_plans(repo))
+            except Blocked as error:
+                if error.code != 'vault_reserved':
+                    raise
+                # Vault reservation disables external access. Preserve local
+                # diagnostics without exposing any historical plan metadata.
+                result.update(active_plans=[], active_plans_truncated=False)
+            result['disable_guidance'] = ('Use revoke_plan with a plan_id to stop one plan, '
+                                          '$crossreview disable_implementation to end editing and all plans, '
+                                          'or $crossreview disable to stop all external access.')
             result.update(mode='personal', session_model=None if status.personal else status.model,
                           readiness=readiness(result['reasons'], result.get('version_check')))
             result['quota'] = self._quota(host, repo, refresh_quota, ask_quota, cancel or Event())

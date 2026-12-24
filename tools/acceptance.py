@@ -250,7 +250,7 @@ def scenario(home, mode):
 
 
 @contextmanager
-def vault_client(home, stage, calls, *, form=None):
+def vault_client(home, stage, calls, *, form=None, local_only=False, private=()):
     env = dict(HOME=str(home), PATH=f"{home / '.local/bin'}:{home / 'bin'}:/usr/bin:/bin",
                GIT_CONFIG_NOSYSTEM='1', LANG='C.UTF-8')
     with subprocess.Popen([sys.executable, '-ISB', str(stage / 'launch.py')],
@@ -285,13 +285,16 @@ def vault_client(home, stage, calls, *, form=None):
         def call(name, /, **args):
             calls[name] += 1
             return request('tools/call', name=name, arguments=args,
-                           _meta={'x-codex-turn-metadata': {'workspaces': {str(home / 'repo'): {}}}})['structuredContent']
+                           _meta={'x-codex-turn-metadata': {'workspaces': {str(home / 'repo'): {}},
+                                                           'local_only': local_only}})['structuredContent']
 
         try:
-            request('initialize', protocolVersion='2025-11-25', capabilities={'elicitation': {'form': {}}} if form else {})
+            hello = request('initialize', protocolVersion='2025-11-25',
+                            capabilities={'elicitation': {'form': {}}} if form else {})
             send(method='notifications/initialized')
-            require({tool['name'] for tool in request('tools/list')['tools']} ==
-                    {'review', 'delegate', 'manage', 'vault'}, 'vault discovery')
+            tools = request('tools/list')['tools']
+            require({tool['name'] for tool in tools} == {'review', 'delegate', 'manage', 'vault'}, 'tool discovery')
+            require(not any(term in json.dumps([hello, tools]) for term in private), 'private discovery metadata')
             yield call
         finally:
             server.stdin.close()
@@ -301,6 +304,73 @@ def vault_client(home, stage, calls, *, form=None):
                 server.kill()
                 server.wait(timeout=3)
                 raise
+
+
+def install_peer(home: Path):
+    """Provide a synthetic native executable only inside the disposable profile."""
+    cli = home / '.local/bin/agy'
+    cli.parent.mkdir(parents=True)
+    peer = FIXTURES / 'packaged_peer.py'
+    source = f'''#include <unistd.h>
+int main(int argc, char **argv) {{
+    execl({json.dumps(sys.executable)}, {json.dumps(sys.executable)}, "-B", {json.dumps(str(peer))},
+          argv[1], argc > 2 ? argv[2] : NULL, (char *)0);
+    return 1;
+}}
+'''
+    subprocess.run(['cc', '-x', 'c', '-', '-o', cli], input=source, text=True, check=True)
+
+
+def plan_scenario(home: Path) -> Json:
+    from tests.repos import make_repo
+    from tools.build_plugin import build
+    stage = build(home / 'plugin')
+    with patch.dict(os.environ, {'HOME': str(home), 'PATH': '/usr/bin:/bin',
+                                 'GIT_CONFIG_NOSYSTEM': '1'}, clear=True):
+        repo = make_repo(home / 'repo')
+        install_peer(home)
+    forms = []
+
+    def form(params):
+        require(params['requestedSchema']['required'] == ['enable'], params)
+        forms.append(params)
+        return dict(action='accept', content=dict(enable=len(forms) > 1))
+
+    terms = dict(action='authorize_plan', name='PrivateShipping', scope='Shipping notes only',
+                 completion='Notes verified', request_id='initial')
+    job = dict(kind='implement', origin='user', target_mode='working', task_id='ship-notes',
+               purpose='Write shipping notes', deliverable='Notes', criteria=['Explain the threshold'],
+               write_paths=['shipping.txt'])
+    with vault_client(home, stage, Counter(), form=form) as call:
+        for _ in range(2):
+            require(call('manage', **terms)['state'] == 'declined', 'decline replay')
+        require(call('manage', action='status')['grant'] == 'missing', 'partial enrollment')
+        old = call('manage', **dict(terms, request_id='explicit'))['plan_id']
+        lost = call('delegate', **job, plan=old)
+        require(lost['state'] == 'incomplete' and lost['route'] == 'none', lost)
+
+    private = (old, terms['name'], str(repo), lost['receipt_id'])
+    with vault_client(home, stage, Counter(), local_only=True, private=private) as call:
+        partial, = call('manage', action='plan_status', plan_id=old)['tasks']
+        require(partial['state'] == 'uncertain' and partial['receipt_id'] == lost['receipt_id']
+                and partial['write_paths'] == ['shipping.txt'], partial)
+        require((repo / 'shipping.txt').read_text() == 'Free above EUR 50\n', 'missing partial changes')
+        follow = dict(job, task_id='follow', write_paths=['follow.txt'])
+        require(call('delegate', **follow, plan=old).get('reason') == 'local_only', 'local-only')
+        require(call('manage', action='revoke_plan', plan_id=old)['state'] == 'revoked', 'revocation')
+
+    with vault_client(home, stage, Counter(), form=form, private=private) as call:
+        new = call('manage', **dict(terms, request_id='replacement'))['plan_id']
+        require(new != old, 'plan ID reused')
+        require('plan_inactive' in call('delegate', **follow, plan=old)['limitations'], 'revoked dispatch')
+        require('existing_edits' in call('delegate', **job, plan=new)['limitations'], 'dirty overlap')
+        require(call('delegate', **job, plan=old)['receipt_id'] == lost['receipt_id'], 'receipt replay')
+        plans = call('manage', action='plan_status')['plans']
+        require([(p['plan_id'], p['state']) for p in plans] == [(new, 'active'), (old, 'revoked')], plans)
+    events = (home / 'events').read_text().splitlines()
+    require(len(forms) == 3 and events == ['launch', 'submission'], 'unexpected form or external action')
+    return dict(dispositions=[p['state'] for p in reversed(plans)], partial=partial,
+                submissions=events.count('submission'), forms=len(forms))
 
 
 def vault_scenario(home: Path) -> Json:
@@ -409,5 +479,10 @@ if __name__ == '__main__':
             from tests.test_packaged_native import PackagedNativeTests
             PackagedNativeTests('test_packaged_writable_shipping').debug()
             print('PASS packaged implement and interruption (simulated)', flush=True)
+            PackagedNativeTests('test_twelve_tasks_across_sessions').debug()
+            print('PASS packaged twelve-task plan across sessions (simulated)', flush=True)
+            with TemporaryDirectory() as temp:
+                plan_scenario(Path(temp))
+            print('PASS packaged plan refusal, recovery and replacement (simulated)', flush=True)
         else:
             sys.exit(main())

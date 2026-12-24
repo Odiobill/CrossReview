@@ -21,7 +21,7 @@ from crossreview.repository import resolve
 from crossreview.service import Service
 from crossreview.state import Store
 from tests.fakes import Provider
-from tests.repos import make_repo, run
+from tests.repos import link, make_repo, run
 from tests.test_acp import permission, script
 from tests.test_profile import seed_v3
 
@@ -135,6 +135,113 @@ class ProtocolTests(unittest.TestCase):
             self.call(i, 'manage', action=action)
             self.assertEqual(self.result(i).get('quota'), dict(state='not_checked'))
         self.service.read_quota.assert_not_called()
+
+    def test_manage_plan_arguments(self):
+        self.provider.status = personal_status()
+        self.init()
+        self.send(id=1, method='tools/list')
+        schema = next(t['inputSchema'] for t in self.read()['result']['tools'] if t['name'] == 'manage')
+        required = dict(name='Shipping', scope='Handlers only', completion='Tests pass', request_id='first')
+        plan_id = 'pl_' + '0' * 32
+        actions = dict(authorize_plan=(required, {'worktree_id', 'document'}),
+                       plan_status=({}, {'plan_id', 'cursor'}),
+                       complete_plan=({'plan_id': plan_id}, set()),
+                       revoke_plan=({'plan_id': plan_id}, set()))
+        branches = {b['properties']['action']['enum'][0]: b for b in schema.get('oneOf', [])}
+        for action, (fields, optional) in actions.items():
+            with self.subTest(action=action):
+                self.assertIn(action, branches)
+                branch = branches[action]
+                self.assertFalse(branch['additionalProperties'])
+                self.assertEqual(set(branch['required']), {'action', *fields})
+                self.assertEqual(set(branch['properties']), {'action', *fields} | optional)
+                invalid = [dict(fields, **{key: None}) for key in set(fields) | optional]
+                invalid += [{k: v for k, v in fields.items() if k != key} for key in fields]
+                invalid += [dict(fields, refresh_quota=flag) for flag in (True, False)]
+                invalid += [dict(fields, extra=1)]
+                for args in invalid:
+                    self.call(2, 'manage', action=action, **args)
+                    self.assertEqual(self.result(2)['reason'], 'invalid_arguments', args)
+                original = self.meta
+                self.meta = dict(original, role='child')
+                self.call(3, 'manage', action=action, **fields)
+                self.assertEqual(self.result(3)['reason'], 'restricted_controller')
+                self.meta = original
+        for action, args in [('plan_status', dict(plan_id='Shipping')), ('plan_status', dict(cursor=[])),
+                             ('revoke_plan', dict(plan_id=' ')), ('complete_plan', dict(plan_id=3)),
+                             ('status', dict(plan_id=plan_id)), ('authorize_plan', dict(required, worktree_id=[])),
+                             ('authorize_plan', dict(required, request_id=' '))]:
+            self.call(4, 'manage', action=action, **args)
+            self.assertEqual(self.result(4)['reason'], 'invalid_arguments')
+        self.meta['local_only'] = True
+        self.call(5, 'manage', action='authorize_plan', **required)
+        self.assertEqual(self.result(5)['reason'], 'restricted_controller')
+        self.meta['workspaces']['/ambiguous'] = {}
+        self.call(6, 'manage', action='plan_status')
+        self.assertEqual(self.result(6)['reason'], 'ambiguous_workspace')
+        self.assertFalse(self.forms)
+        self.service.read_quota.assert_not_called()
+
+    def test_linked_lifecycle(self):
+        self.provider.status = personal_status()
+        root = Path(next(iter(self.meta['workspaces'])))
+        linked = link(root, root.with_name('linked'))
+        clone = root.with_name('clone')
+        run(root, 'clone', '-q', str(root), str(clone))
+        self.init()
+        fields = dict(action='authorize_plan', name='Shipping', scope='Handlers only', completion='Tests pass',
+                      document='file.txt', request_id='request-1', worktree_id=resolve(linked, None).worktree_id)
+        self.call(1, 'manage', **fields)
+        form = self.read()
+        self.assertEqual(form.get('method'), 'elicitation/create', form)
+        self.assertIn(str(linked), form['params']['message'])
+        self.send(id=form['id'], result=dict(action='accept', content=dict(enable=True)))
+        plan_id = self.result(1)['plan_id']
+        self.meta['request_id'] = 'another-transport'
+        self.call(2, 'manage', **fields)
+        self.assertEqual(self.result(2)['plan_id'], plan_id)
+        run(root, 'worktree', 'remove', str(linked))
+        self.provider.status = type(self.provider.status)('google', None, None, None, None, ('blocked',))
+        for action in ('status', 'doctor'):
+            self.call(3, 'manage', action=action)
+            status = self.result(3)
+            summary, = status['active_plans']
+            self.assertEqual(summary['plan_id'], plan_id)
+            self.assertNotIn('terms', summary)
+            self.assertFalse(summary['applicable'])
+            self.assertEqual(summary['reason'], 'unregistered-worktree')
+            self.assertIn('disable_implementation', status['disable_guidance'])
+        self.service.inspect = Mock(side_effect=AssertionError('local plan action inspected provider'))
+        self.meta['workspaces'] = {str(clone): {}}
+        for action in ('plan_status', 'revoke_plan'):
+            self.call(4, 'manage', action=action, plan_id=plan_id)
+            self.assertEqual(self.result(4), dict(reason='unknown_plan'))
+        self.call(5, 'manage', action='plan_status')
+        self.assertEqual(self.result(5)['plans'], [])
+        self.meta.update(workspaces={str(root): {}}, local_only=True)
+        self.call(6, 'manage', action='plan_status', plan_id=plan_id)
+        detail = self.result(6)
+        self.assertEqual(detail['plan_id'], plan_id)
+        self.assertEqual(detail['terms']['scope'], 'Handlers only')
+        self.call(7, 'manage', action='revoke_plan', plan_id=plan_id)
+        closed = self.result(7)
+        self.assertEqual(closed['state'], 'revoked')
+        self.assertEqual(len(self.forms), 1)
+        self.service.read_quota.assert_not_called()
+
+    def test_reserved_vault_status_preserves_diagnostics_without_plan_history(self):
+        self.provider.status = personal_status()
+        root = Path(next(iter(self.meta['workspaces'])))
+        with self.service.store.transaction() as con:
+            self.service.store.reserve_vault(con, resolve(root, None).key)
+        self.init()
+        for action in ('status', 'doctor'):
+            self.call(1, 'manage', action=action)
+            data = self.result(1)
+            self.assertEqual(data.get('grant'), 'disabled', data)
+            self.assertEqual(data['active_plans'], [])
+        self.call(2, 'manage', action='plan_status')
+        self.assertEqual(self.result(2), dict(reason='vault_reserved'))
 
     def test_plan_form(self):
         self.provider.status = personal_status()

@@ -14,6 +14,8 @@ CrossReview is a Linux plugin for Codex. Ask Antigravity for an independent revi
 >
 > Designed for one developer on a trusted Linux machine. External access defaults off for each local repository. Editing needs separate permission. Antigravity uses your current sign-in and native worktree access. [Review the limits](#personal-approval-and-its-limits) before enabling it.
 
+**Development checkout.** Balanced and resumable plans below apply to this local development build. The published 0.1.9 release predates these changes.
+
 ## Install in Codex
 
 You need Linux, Python 3.11 or newer, Git and a Codex client with plugin marketplace support. Doctor’s optional anonymous version check requires Bubblewrap (`bwrap`). No Python packages or changes to Superpowers are required.
@@ -28,6 +30,10 @@ codex plugin add crossreview@crossreview
 To install from an existing checkout, replace the first command with `codex plugin marketplace add /absolute/path/to/CrossReview`. If CrossReview is already installed, [upgrade through the same marketplace](docs/releases/0.1.9.md#upgrade).
 
 Open a new Codex session in a disposable Git project with at least one commit and ask for `$crossreview doctor`. For external assignments, install the native Linux Antigravity CLI (agy 1.6.1), use its normal desktop sign-in, and make its trusted executable available on PATH. CrossReview recognizes the packaged `/usr/bin/agy` shim with `/usr/lib/antigravity-cli/agy`, or a native executable at a supported path such as `~/.local/bin/agy` or `/usr/local/bin/agy`. Install only one copy of CrossReview per profile.
+
+### Moving to Balanced
+
+Close all older clients before upgrading. An existing 0.1.9 approval remains visible as `upgrade_required`. External assignments wait for one new decision covering controller-initiated read-only investigations. Ask “Initialize CrossReview for this project” or use `$crossreview enable`. Add “including implementation” to request editing too. An eligible user-requested external action can also offer the upgrade. Workflow gates alone and automatic investigations cannot. Accepting retains valid editing permission. Old plan labels carry no authority. Earlier clients cannot enforce these rules.
 
 ### Upgrading from 0.1.1
 
@@ -80,9 +86,9 @@ In stock Codex, ask for `$crossreview status` in your project. When eligible, as
 | --- | --- |
 | `$crossreview enable` | Requests consent for reviews and read-only delegation in this repository and its linked worktrees. |
 | `$crossreview enable_implementation` | Requests editing consent. If review access is missing, one default-off form covers both permissions. |
-| `$crossreview disable_implementation` | Revokes editing across the repository offline, cancels pending editing forms and stops active writable turns. Reviews and read-only delegation stay enabled if previously approved. |
+| `$crossreview disable_implementation` | Revokes editing across the repository offline, invalidates plans, cancels pending editing forms and stops active writable turns. Reviews and read-only investigations stay enabled if previously approved. |
 | `$crossreview disable` | Revokes grants across the repository and all linked worktrees, even while signed out. |
-| `$crossreview status` | Shows the repository, worktrees, both grants, recent receipts, requested model and readiness. It checks for `agy` without starting it. |
+| `$crossreview status` | Shows the repository, worktrees, profile, both grants, active plans, paused reasons, last handoffs, disable options, recent receipts, requested model and readiness. It checks for `agy` without starting it. |
 | `$crossreview doctor` | Reports `diagnostic_isolation` for the optional version check. When possible, it starts an anonymous, sandboxed CLI offline for a bounded version check with no project prompt. |
 | `$crossreview status with quota` or `$crossreview doctor with quota` | Asks for separate consent each time. Approval runs `agy usage --json` with the existing sign-in. This can contact Google and update local logs or cache. It sends no project prompt. |
 
@@ -100,7 +106,9 @@ Doctor reports `version_check.state` as `verified`, `unavailable` for a missing 
 
 ### Personal approval and its limits
 
-Native access requires a fresh, default-off Codex form for this repository and its linked worktrees. The `personal-v3` grant covers independent reviews and explicitly requested read-only delegation to Google through Antigravity until disabled. Editing requires that grant and a separate editing grant. Status and doctor show `grant` and `implementation_grant` separately from readiness. Declining an editing upgrade preserves existing review access. Explicitly request enrollment to reconsider after declining or disabling. Separate clones and model changes require fresh consent.
+Balanced is the only profile. A default-off human form covers independent reviews and relevant read-only investigations in this repository and its linked worktrees. Editing requires a separate decision. Status and doctor show `grant` and `implementation_grant` separately from readiness. Declining an editing upgrade preserves existing review access. Explicitly request enrollment to reconsider after declining or disabling. Separate clones and changes to destination or model require fresh consent.
+
+In a new or compacted chat the main controller checks passive status when external work first becomes relevant. It resolves the exact checkout, reuses that result for the current decision and refreshes on changes or uncertainty. With active Balanced permission, Codex may announce the question and scope of one focused independent investigation when a concrete uncertainty materially affects the current task. It reports the contribution and remaining limits. No speculative requests, unsolicited drafts, polling or automatic retries. If optional help fails, Codex can continue safely on its own. Required assignments stay unresolved. A local-only request takes precedence immediately.
 
 Codex can also stop a call before it reaches CrossReview. If a workflow moves from document reviews to private source changes, be clear about whether the authorization includes sharing source and diffs with Google through Antigravity. A Codex denial at this stage produces no CrossReview receipt. Reviewing code requires no editing grant.
 
@@ -124,13 +132,28 @@ Workflow calls require `run`, `gate` and `round` (start at zero). For rechecks, 
 
 Ask “Have Antigravity implement free shipping above €50 in `src/shipping.py` and add tests in `tests/test_shipping.py` for totals below, at and above €50.” This selects one task. “Implement this” stays local. A request for a suggested patch is read-only.
 
-To cover a plan, ask “Delegate implementation of the Checkout plan to Antigravity in this checkout, including its shipping tests.” Codex announces each task, checkout, files and checks. It can split the work into sequential tasks and ordinary follow-up fixes within the same scope without asking again. Stop delegation at any time. It ends on completion, withdrawal, material scope change or loss of the conversation context. A plan file alone cannot restart it. Repository consent remains until disabled. Each provider permission request still needs its own **Allow once** decision.
+### Authorize and resume a plan
 
-Edits appear directly in the selected checkout. Avoid other writers, reviews or Git operations during a handoff. CrossReview permits one cooperating writer per checkout. A supported unrelated README edit can stay. Staged, unstaged or untracked changes in assigned files pause work, even if an earlier plan task made them or a staged change was undone on disk. Inspect the listed paths. To proceed, explicitly say “Include my current edits to `src/shipping.py` in this task” or resolve those changes yourself first. You can include specific paths for a named plan in advance.
+Ask “Authorize Antigravity to implement the Checkout plan in this checkout through the shipping tests, excluding billing.” Codex confirms the named scope and stopping point in one default-off human form, including any missing permissions. A refusal preserves earlier decisions. Codex never retries the form automatically. Each provider permission request still needs its own **Allow once** decision.
+
+| Later request | What happens |
+| --- | --- |
+| “How far did we get?” | A status inquiry reports progress without starting work. |
+| “Continue the Checkout plan” | Codex checks approved terms and any named document against workflow records, receipts, outstanding changes and checks. It announces what will resume before the first handoff. Unclear progress or conflicting evidence pauses work. |
+| “Finish locally” | No external work for this request. The stored authorization remains in place. |
+| “Revoke delegation for Checkout” | Stops this plan offline across chats, including from another linked checkout if the target is gone. Inspect any surviving changes. |
+
+The grant lasts until completion, revocation or invalidation. It never schedules work. A restart, plan file or technical approval alone cannot start implementation. The exact original checkout, branch or detached state and ancestry must match. In-scope splits and correction rounds need no further plan form. Changed deliverables, boundaries, targets or endpoints require explicit new authorization. Revoke the original before replacing it. Codex closes after verifying the endpoint and required gates or on explicit closure. An active writer blocks completion.
+
+The main controller uses `manage` actions. Only explicit named delegation warrants `authorize_plan`, with a fresh `request_id` for each new request retained for duplicates. `plan_status` lists history, including closed plans. The issued `plan_id` selects detail and task history. Follow `next_cursor` for older entries. `complete_plan` and `revoke_plan` use the exact ID and preserve history. Reusing a name requires a new ID. Each plan handoff uses the ID as `plan` and a stable task key as `task_id`, distinct for splits and corrections. Recover the key from history and never change it to bypass a duplicate or unresolved attempt. Keep this metadata local and out of briefs and the vault.
+
+### Check each handoff
+
+Codex announces the task, checkout, files and checks. Edits appear directly in the selected checkout. Avoid other writers, reviews or Git operations during a handoff. CrossReview permits one cooperating writer per checkout. A supported unrelated README edit can stay. Staged, unstaged or untracked changes in assigned files pause work, even if an earlier plan task made them or a staged change was undone on disk. Inspect the listed paths. To proceed, explicitly say “Include my current edits to `src/shipping.py` in this task” or resolve those changes yourself first. Inclusion applies only to these edits in this handoff. Changed HEAD, index or working preimages, another task or lost context require fresh inclusion for remaining overlap.
 
 Codex keeps the starting contents and modes locally and sends a screened brief with the assigned files and selected context. It keeps unrelated edits and vault notes out of the brief. There is no automatic knowledge transfer. Native CLI access still extends beyond the brief. The assignment permits scoped edits and local tests. It forbids staging, commits, publishing and dependency installation. If another file is needed, Antigravity should stop and identify it.
 
-A `reported` result can include skipped checks. Codex compares the files, including new ones, with their starting state, checks that earlier changes survived and runs independent checks. It also verifies any claim that no change was needed. Required independent reviews covering delegated edits go directly to a fresh native Codex reviewer, including fixes and mixed final branches. If that conflicts with an external-only requirement or no independent native reviewer is available, the gate stays open.
+A `reported` result can include skipped checks. Codex compares the files, including new ones, with their starting state, checks that earlier changes survived and runs independent checks. It also verifies any claim that no change was needed. Codex records delegated authorship, task key, paths, revision range and surviving partial work in existing workflow records. Before cumulative or cross-session review it reconciles these with history across linked checkouts and closed plans. A missing path match alone cannot rule out delegated edits. Required reviews of possible delegated changes, including uncertain legacy edits, fixes and mixed final branches, go directly to a fresh native Codex reviewer. Preserve reviewer count, evidence, rounds and scope. If that conflicts with an external-only requirement or no independent native reviewer is available, the gate stays open.
 
 **Recovery.** If the session stops after writing a file, changes may remain. Pause dependent work. Ask for `$crossreview status`, locate the recent `implement` receipt for that checkout and inspect the files. For the shipping example, compare both the calculation and test file with their starting contents. Check staged and unstaged diffs separately and read any untracked files. A duplicate returns the original receipt without replaying the report. Persistent receipts omit file contents, prompts, diffs, command output and report text. A lost session can lose the comparison. Resolve unexpected edits or uncertain ownership before deciding how to continue. CrossReview never rolls changes back, retries automatically or switches implementers.
 
@@ -159,7 +182,7 @@ python3 -B tools/acceptance.py offline
 python3 -B tools/acceptance.py digest
 ```
 
-The offline suite uses synthetic repositories and a simulated provider. It includes a packaged edit and recovery after partial work. See the [personal release checklist](docs/validation/personal-release.md) for stock client evidence, limits and the separate evidence checker. For a separate local marketplace build, run `python3 -B tools/build_plugin.py --marketplace-out dist/local` with a fresh destination. The generated developer marketplace uses the name `crossreview-local`.
+The offline suite uses synthetic repositories and a simulated provider. Scripted packaged MCP clients exercise twelve handoffs across sessions, duplicate suppression, closure, refusal and recovery after partial work. This tests the protocol and local state. Human conversation behavior and live provider operation require separate validation. See the [personal release checklist](docs/validation/personal-release.md) for stock client evidence, limits and the separate evidence checker. For a separate local marketplace build, run `python3 -B tools/build_plugin.py --marketplace-out dist/local` with a fresh destination. The generated developer marketplace uses the name `crossreview-local`.
 
 ### Native validation
 

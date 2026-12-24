@@ -16,6 +16,19 @@ from tools.build_plugin import build
 
 
 class PluginTests(unittest.TestCase):
+    def test_balanced_guidance(self):
+        stage = build(Path(self.enterContext(tempfile.TemporaryDirectory())) / 'plugin')
+        from crossreview.mcp import DESCRIPTIONS, GUIDANCE
+        skill = (stage / 'skills/crossreview/SKILL.md').read_text()
+        descriptions = ' '.join(DESCRIPTIONS.values())
+        for guidance in (skill, GUIDANCE, descriptions):
+            with self.subTest(source=guidance[:30]):
+                self.assertIn('plan_status', guidance)
+                for phrase in ('main', 'origin=controller', 'one task', 'continuation', 'inquiry',
+                               'unresolved', 'authorize_plan', 'complete_plan', 'revoke_plan',
+                               'fresh native Codex reviewer'):
+                    self.assertIn(phrase, guidance)
+
     def test_listing_and_standalone_icons(self):
         with tempfile.TemporaryDirectory() as temporary:
             stage = build(Path(temporary) / 'plugin')
@@ -177,7 +190,8 @@ class PluginTests(unittest.TestCase):
             tools = {item['name']: item for item in next(item['result']['tools'] for item in reply if item.get('id') == 2)}
             self.assertEqual(set(tools), {'review', 'delegate', 'manage', 'vault'})
             self.assertEqual(set(tools['manage']['inputSchema']['properties']['action']['enum']),
-                             {'enable', 'disable', 'status', 'doctor', 'enable_implementation', 'disable_implementation'})
+                             {'enable', 'disable', 'status', 'doctor', 'enable_implementation', 'disable_implementation',
+                              'authorize_plan', 'plan_status', 'complete_plan', 'revoke_plan'})
             refresh = tools['manage']['inputSchema']['properties'].get('refresh_quota')
             self.assertEqual(refresh, dict(type='boolean', default=False))
             vault = tools['vault']

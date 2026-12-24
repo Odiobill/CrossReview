@@ -169,6 +169,16 @@ for line in sys.stdin:
         self.assertIn("desktop.superpowers.vault_recall", missing)
         self.assertIn("cli.standalone.vault_capture", missing)
 
+    def test_plan_recovery_and_reuse(self):
+        from tools.acceptance import plan_scenario
+        with TemporaryDirectory() as temp:
+            result = plan_scenario(Path(temp))
+        self.assertEqual(result['dispositions'], ['revoked', 'active'])
+        self.assertEqual(result['partial']['state'], 'uncertain')
+        self.assertEqual(result['partial']['write_paths'], ['shipping.txt'])
+        self.assertEqual(result['submissions'], 1)
+        self.assertEqual(result['forms'], 3)
+
     def test_timeout_restart(self):
         peer, restarted = exercise('timeout')
         self.assertEqual(peer.prompt_count, 1)

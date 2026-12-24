@@ -3,14 +3,12 @@ import json
 import os
 from pathlib import Path
 import secrets
-import subprocess
-import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from tests.repos import make_repo, run
-from tools.acceptance import vault_client
+from tools.acceptance import install_peer, vault_client
 from tools.build_plugin import build
 
 
@@ -23,19 +21,6 @@ class PackagedNativeTests(unittest.TestCase):
             'GIT_CONFIG_NOSYSTEM': '1', 'LC_ALL': 'C.UTF-8',
         }, clear=True))
 
-    def install_peer(self, home):
-        cli = home / '.local/bin/agy'
-        cli.parent.mkdir(parents=True)
-        peer = Path(__file__).resolve().parent / 'fixtures/packaged_peer.py'
-        source = f'''#include <unistd.h>
-int main(int argc, char **argv) {{
-    execl({json.dumps(sys.executable)}, {json.dumps(sys.executable)}, "-B", {json.dumps(str(peer))},
-          argv[1], argc > 2 ? argv[2] : NULL, (char *)0);
-    return 1;
-}}
-'''
-        subprocess.run(['cc', '-x', 'c', '-', '-o', cli], input=source, text=True, check=True)
-
     def test_native_assignments_through_stdio(self):
         home = self.home
         stage = build(home / 'plugin')
@@ -45,7 +30,7 @@ int main(int argc, char **argv) {{
         run(repo, 'add', 'label.txt')
         run(repo, 'commit', '-qm', 'reference')
         (repo / 'file.txt').write_text('updated\n')
-        self.install_peer(home)
+        install_peer(home)
         log = home / 'events'
         answers = iter([False, True])
 
@@ -81,6 +66,83 @@ int main(int argc, char **argv) {{
             self.assertIn('disabled', revoked['limitations'])
             self.assertEqual(log.read_text().splitlines(), ['launch', 'submission'] * 2)
 
+    def test_twelve_tasks_across_sessions(self):
+        home = self.home
+        stage = build(home / 'plugin')
+        repo = make_repo(home / 'repo')
+        install_peer(home)
+        forms, receipts = [], []
+        log = home / 'events'
+        terms = dict(action='authorize_plan', name='PrivateSeries', request_id='private-request',
+                     scope='PrivateScope covers numbered examples only', completion='PrivateEnd after verification')
+
+        def form(params):
+            forms.append(params)
+            self.assertIs(params['requestedSchema']['properties']['enable']['default'], False)
+            for phrase in ('PrivateSeries', 'PrivateScope', 'PrivateEnd', 'Balanced', 'editing'):
+                self.assertIn(phrase, params['message'])
+            return dict(action='accept', content=dict(enable=True))
+
+        def task(n):
+            # Split the first work item, then correct the ninth in its own round.
+            key = {1: '1a', 2: '1b', 10: '9-fix-1'}.get(n, str(n))
+            return dict(kind='implement', origin='user', target_mode='working', plan=plan_id,
+                        task_id='private-task-' + key, purpose=f'Write numbered example {n}',
+                        deliverable='Numbered text file', criteria=['Matches the example number'],
+                        write_paths=[f'example-{9 if n == 10 else n}.txt'])
+
+        def perform(call, n):
+            job = task(n)
+            result = call('delegate', **job)
+            self.assertEqual(result.get('decision'), 'reported', result)
+            self.assertEqual(result['details']['observation']['changed_paths'], job['write_paths'])
+            path, = job['write_paths']
+            self.assertEqual((repo / path).read_text(), f'Example {n}\n')
+            receipts.append(result['receipt_id'])
+            run(repo, 'add', path)
+            run(repo, 'commit', '-qm', f'example {n}')
+
+        with vault_client(home, stage, Counter(), form=form) as call:
+            plan_id = call('manage', **terms)['plan_id']
+            self.assertFalse(log.exists())
+            for n in range(1, 6):
+                perform(call, n)
+
+        with vault_client(home, stage, Counter(), form=form) as call:
+            status = call('manage', action='status')
+            summary, = status['active_plans']
+            self.assertEqual(summary['last_task']['receipt_id'], receipts[4])
+            self.assertEqual(summary['plan_id'], plan_id)
+            self.assertTrue(summary['applicable'])
+            detail = call('manage', action='plan_status', plan_id=summary['plan_id'])
+            self.assertEqual([r['receipt_id'] for r in detail['tasks']], receipts[::-1])
+            self.assertEqual(log.read_text().splitlines(), ['launch', 'submission'] * 5)
+            duplicate = call('delegate', **task(5))
+            self.assertEqual((duplicate['state'], duplicate['receipt_id']), ('pending', receipts[4]))
+            prompt_count = log.read_text().splitlines().count('submission')
+            self.assertEqual((len(forms), prompt_count), (1, 5))
+            conflict = call('manage', **dict(terms, request_id='revised', scope='Add other examples'))
+            self.assertEqual(conflict['reason'], 'plan_name_conflict')
+            for n in range(6, 13):
+                perform(call, n)
+            prompt_count = log.read_text().splitlines().count('submission')
+            self.assertEqual((len(forms), prompt_count), (1, 12))
+            self.assertEqual(call('manage', action='complete_plan', plan_id=plan_id)['state'], 'completed')
+
+        with vault_client(home, stage, Counter(), form=form) as call:
+            self.assertEqual(call('manage', action='status')['active_plans'], [])
+            first = call('manage', action='plan_status', plan_id=plan_id)
+            self.assertEqual(first['state'], 'completed')
+            self.assertTrue(first['next_cursor'])
+            second = call('manage', action='plan_status', plan_id=plan_id, cursor=first['next_cursor'])
+            history = first['tasks'] + second['tasks']
+            self.assertEqual([t['receipt_id'] for t in history], receipts[::-1])
+            self.assertEqual(history[-1]['write_paths'], ['example-1.txt'])
+            self.assertIn('plan_inactive', call('delegate', **task(13))['limitations'])
+            self.assertEqual(call('manage', **terms)['state'], 'stale')
+        self.assertEqual(len(forms), 1)
+        self.assertEqual(log.read_text().splitlines(), ['launch', 'submission'] * 12)
+
     def test_packaged_writable_shipping(self):
         home = self.home
         stage = build(home / 'plugin')
@@ -90,7 +152,7 @@ int main(int argc, char **argv) {{
         run(repo, 'add', 'shipping.py')
         run(repo, 'commit', '-qm', 'shipping')
         (repo / 'file.txt').write_text('unrelated work\n')
-        self.install_peer(home)
+        install_peer(home)
         log = home / 'events'
         job = dict(kind='implement', origin='user', target_mode='working', task_id='ship-1',
                    purpose='Implement free shipping above EUR 50', deliverable='Calculation and tests',

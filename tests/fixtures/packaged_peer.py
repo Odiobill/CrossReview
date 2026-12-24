@@ -1,5 +1,6 @@
 """One synthetic native ACP process per assignment."""
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -13,6 +14,7 @@ def record(event):
 
 
 if sys.argv[1:] == ['usage', '--json']:
+    record('quota')
     bucket = dict(id='gemini-weekly', window='weekly', remaining_fraction=0.75)
     data = dict(groups=[dict(name='Gemini', buckets=[bucket])])
     print(json.dumps(dict(status='SUCCESS', command=dict(name='usage', data=data))))
@@ -30,7 +32,16 @@ request = receive()
 assert request['method'] == 'session/prompt'
 record('submission')
 prompt = json.dumps(request['params']['prompt'])
-if 'Implement free shipping above EUR 50' in prompt:
+if match := re.search(r'Write numbered example (\d+)', prompt):
+    assert not re.search(r'PrivateSeries|PrivateScope|PrivateEnd|private-request|private-task-|pl_[a-f0-9]{32}', prompt)
+    number = int(match[1])
+    path = Path(f'example-{9 if number == 10 else number}.txt')
+    if number == 10:
+        assert path.read_text() == 'Example 9\n'
+    path.write_text(f'Example {number}\n')
+    body = dict(kind='implement', status='changed', summary='Wrote example.',
+                changed_paths=[str(path)], checks=[], limitations=['No automated checks.'])
+elif 'Implement free shipping above EUR 50' in prompt:
     assert 'unrelated work' not in prompt
     Path('shipping.py').write_text('def free(total): return total > 50\n')
     Path('test_shipping.py').write_text(
