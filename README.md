@@ -163,7 +163,7 @@ The offline suite uses synthetic repositories and a simulated provider. It inclu
 
 ### Native validation
 
-CrossReview 0.1.9 passed [offline checks](docs/validation/0.1.9-offline.md) and [two signed-in Desktop reviews](docs/validation/0.1.9-desktop-live.md) on synthetic shipping changes. The correction review resolved the selected finding. The mixed review required Codex to verify a WebP image and a ZIP archive separately.
+The final 0.1.9 package passed [offline checks](docs/validation/0.1.9-offline.md). The earlier candidate passed [two signed-in Desktop reviews](docs/validation/0.1.9-desktop-live.md) on synthetic shipping changes before the final patch screening and Unicode checks. The correction review resolved the selected finding. The mixed review required Codex to verify a WebP image and a ZIP archive separately.
 
 The [0.1.8 verification](docs/validation/0.1.8-offline.md) used offline fixtures. In 0.1.7, a [signed-in Desktop trial](docs/validation/2026-12-23-writable-desktop-live.md) completed a writable shipping task with one prompt and no retries. Independent offline tests confirmed the fix. The [stock Codex synthetic checks](docs/validation/2026-12-23-writable-stock-codex.md) covered interactive CLI editing and interruption recovery with a simulated provider. The signed-in CLI trial was deliberately skipped. Recovery after a live interruption remains unverified. These observations apply to the build identified in each report.
 
