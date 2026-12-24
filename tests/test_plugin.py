@@ -20,14 +20,24 @@ class PluginTests(unittest.TestCase):
         stage = build(Path(self.enterContext(tempfile.TemporaryDirectory())) / 'plugin')
         from crossreview.mcp import DESCRIPTIONS, GUIDANCE
         skill = (stage / 'skills/crossreview/SKILL.md').read_text()
-        descriptions = ' '.join(DESCRIPTIONS.values())
-        for guidance in (skill, GUIDANCE, descriptions):
+        for guidance in (skill, GUIDANCE):
             with self.subTest(source=guidance[:30]):
                 self.assertIn('plan_status', guidance)
                 for phrase in ('main', 'origin=controller', 'one task', 'continuation', 'inquiry',
                                'unresolved', 'authorize_plan', 'complete_plan', 'revoke_plan',
                                'fresh native Codex reviewer'):
                     self.assertIn(phrase, guidance)
+        expected = {
+            'review': ('fresh native Codex reviewer', 'legacy', 'verify relevant binaries'),
+            'delegate': ('origin=controller', 'one task', 'authorized named plan', 'unresolved'),
+            'manage': ('main controller', 'authorize_plan', 'plan_status', 'continuation', 'inquiry',
+                       'complete_plan', 'revoke_plan'),
+            'vault': ('local personal knowledge', 'exact note filenames'),
+        }
+        for tool, rules in expected.items():
+            with self.subTest(tool=tool):
+                for rule in rules:
+                    self.assertIn(rule, DESCRIPTIONS[tool])
 
     def test_listing_and_standalone_icons(self):
         with tempfile.TemporaryDirectory() as temporary:

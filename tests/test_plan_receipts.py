@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from crossreview.contracts import Blocked, Host
+from crossreview.mcp import MAX_OUTPUT, _result
 from crossreview.plans import PlanTerms
 from crossreview.provider import personal_destination, personal_status
 from crossreview.receipts import Ledger
@@ -19,7 +20,7 @@ from crossreview.repository import resolve
 from crossreview.service import Service
 from crossreview.state import Store
 from tests.cases import implementation
-from tests.fakes import Decisions, Provider
+from tests.fakes import Decisions, Provider, cancel_while_reader_blocks
 from tests.repos import link, make_repo, run
 from tests.test_edit_receipts import ANSWER, PACKAGE, reserve_until_exit
 
@@ -164,6 +165,16 @@ class PlanReceipts(unittest.TestCase):
         self.seed_legacy(job)
         self.assertEqual(self.claim(job).id, 'legacy')
         self.assertEqual(self.ledger.plan_status(self.repo, job.plan)['tasks'], [])
+
+    def test_cancel_while_reader_blocks_completion(self):
+        cancel = Event()
+        fields = dict(plan_id=self.job.plan)
+        with self.assertRaisesRegex(Blocked, 'cancelled'):
+            cancel_while_reader_blocks(self.store.path, cancel, self.service.manage_plan,
+                                       self.host, 'complete_plan', fields, self.fail, cancel)
+        self.assertEqual(self.ledger.plan_status(self.repo, self.job.plan)['state'], 'active')
+        revoked = self.service.manage_plan(self.host, 'revoke_plan', fields, self.fail, cancel)
+        self.assertEqual(revoked['state'], 'revoked')
 
     def test_terminal_race(self):
         plan = self.job.plan
@@ -313,6 +324,31 @@ class PlanReceipts(unittest.TestCase):
         self.assertEqual(tasks[-1]['state'], 'interrupted')
         for raw in ('private prompt', 'private source', 'Update file', 'Edited text', 'private report'):
             self.assertNotIn(raw, str(tasks))
+
+    def test_large_history_pages_fit_mcp_without_losing_paths(self):
+        paths = tuple(f'{n:04}-' + 'é' * 40 + 'x' * 140 for n in range(4000))
+        receipts = []
+        for n in range(10):
+            owner = self.claim(replace(self.job, task_id=f'large-{n}', write_paths=paths))
+            receipts.append(owner.id)
+            self.ledger.release(owner)
+
+        seen = []
+        cursor = None
+        while True:
+            page = self.ledger.plan_status(self.repo, self.job.plan, cursor)
+            frame = json.dumps(dict(jsonrpc='2.0', id=1, result=_result(page, False))).encode() + b'\n'
+            self.assertLessEqual(len(frame), MAX_OUTPUT)
+            self.assertTrue(page['tasks'])
+            for task in page['tasks']:
+                self.assertEqual(tuple(task['write_paths']), paths)
+                seen.append(task['receipt_id'])
+            cursor = page['next_cursor']
+            if cursor is None:
+                break
+            self.assertEqual(cursor, seen[-1])
+            self.assertLess(len(seen), len(receipts))
+        self.assertEqual(seen, receipts[::-1])
 
     def test_stable_repository_pages(self):
         other = resolve(make_repo(self.home / 'other'), None)

@@ -23,6 +23,9 @@ _ROWS = ("SELECT receipts.*, edit_generation, worktree_id, plan_id, task_id, wri
          "LEFT JOIN edit_receipts USING(id) LEFT JOIN plan_tasks USING(id) ")
 _PAGE = 10
 _ACTIVE_PAGE = 5
+# MCP sends structured JSON plus an escaped text copy (at most 3x combined).
+# Leave room in the 16 MiB frame for task and plan metadata and the envelope.
+_PAGE_PATH_BYTES = 4 * 1024 * 1024
 
 
 def _digest(value):
@@ -388,8 +391,8 @@ class Ledger:
             return cursor.rowcount == 1
 
     @contextmanager
-    def _plan_transaction(self, repo):
-        with self.store.transaction() as con:
+    def _plan_transaction(self, repo, *, exclusive=False):
+        with self.store.transaction(exclusive=exclusive) as con:
             con.row_factory = sqlite3.Row
             if self.store.vault_key(con) == repo.key:
                 raise Blocked('vault_reserved')
@@ -404,15 +407,19 @@ class Ledger:
             raise Blocked('unknown_plan')
         return row
 
-    def close_plan(self, repo: Repo, plan_id: str, action: str) -> dict:
+    def close_plan(self, repo: Repo, plan_id: str, action: str, *,
+                   cancelled: Callable[[], bool] | None = None) -> dict:
         if action not in ('complete_plan', 'revoke_plan'):
             raise Blocked('invalid_plan_action')
-        with self._plan_transaction(repo) as (con, edit):
+        complete = action == 'complete_plan'
+        with self._plan_transaction(repo, exclusive=complete and cancelled is not None) as (con, edit):
             row = self._plan(con, repo, plan_id)
             if row['state'] == 'active':
-                if action == 'complete_plan' and self._owners(con, repo.key, plan_id):
+                if complete and self._owners(con, repo.key, plan_id):
                     raise Blocked('writer_busy')
-                state = 'completed' if action == 'complete_plan' else 'revoked'
+                if complete and cancelled is not None and cancelled():
+                    raise Blocked('cancelled')
+                state = 'completed' if complete else 'revoked'
                 con.execute("UPDATE plans SET state=?, closed=? WHERE id=? AND state='active'",
                             (state, time.time(), plan_id))
                 if state == 'revoked':
@@ -487,10 +494,20 @@ class Ledger:
             plan = self._plan(con, repo, plan_id)
             rows = con.execute(_ROWS + "WHERE plan_id=? AND (? IS NULL OR plan_tasks.rowid<?) "
                                "ORDER BY plan_tasks.rowid DESC LIMIT ?",
-                               (plan_id, anchor, anchor, _PAGE + 1)).fetchall()
+                               (plan_id, anchor, anchor, _PAGE + 1))
+            tasks = []
+            remaining = _PAGE_PATH_BYTES
+            next_cursor = None
+            for row in rows:
+                # Stored with json.dumps' ASCII escaping. Always include a whole first task.
+                size = len(row['write_paths'])
+                if tasks and (len(tasks) == _PAGE or size > remaining):
+                    next_cursor = tasks[-1]['receipt_id']
+                    break
+                tasks.append(self._task(con, row))
+                remaining -= size
             return dict(self.plans.describe(con, plan, edit, inspections),
-                        tasks=[self._task(con, row) for row in rows[:_PAGE]],
-                        next_cursor=rows[_PAGE - 1]['id'] if len(rows) > _PAGE else None)
+                        tasks=tasks, next_cursor=next_cursor)
 
     def recent(self, repo: str) -> list[Receipt]:
         with self.store.transaction() as con:

@@ -108,7 +108,9 @@ def checkout_identity(repo: Repo) -> tuple[os.stat_result, os.stat_result, str |
         admin = _git_path(repo.root, '--git-dir').stat()
         raw = git(repo.root, 'symbolic-ref', '-q', '--no-recurse', 'HEAD')
         ref = raw.decode('utf-8').removesuffix('\n') if raw else None
-        if ref is not None and not ref.startswith('refs/heads/'):
+        # A local branch can itself be symbolic, redirecting writes to a different branch.
+        if ref is not None and (not ref.startswith('refs/heads/')
+                                or raw != git(repo.root, 'symbolic-ref', '-q', 'HEAD')):
             raise Blocked('unsupported_plan_ref')
         if _identity(repo.root) != repo:
             raise Blocked('ambiguous-worktree')

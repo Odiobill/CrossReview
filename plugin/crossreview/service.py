@@ -233,7 +233,7 @@ class Service:
         repo = resolve(host.primary, None)
         if action == 'plan_status':
             return self.ledger.plan_status(repo, fields.get('plan_id'), fields.get('cursor'))
-        return self.ledger.close_plan(repo, fields['plan_id'], action)
+        return self.ledger.close_plan(repo, fields['plan_id'], action, cancelled=cancel.is_set)
 
     def manage(self, host: Host, action: str, ask: Ask, *, refresh_quota: bool = False,
                ask_quota: Callable[[], str] | None = None, cancel: Event | None = None) -> Json:

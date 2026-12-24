@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from crossreview import acp
-from crossreview.contracts import Host
+from crossreview.contracts import Blocked, Host
 from crossreview.implementation import execute as execute_edit
 from crossreview.plans import PlanTerms
 from crossreview.repository import resolve
@@ -78,6 +78,21 @@ class PlanExecution(unittest.TestCase):
         refused(plan_id)
         self.service.manage(self.host, 'enable_implementation', Decisions('accept'))
         refused(plan_id)
+
+    def test_redirected_branch_blocks_plan_grant_and_reuse(self):
+        root = self.repo.root
+        run(root, 'branch', '-m', 'shipping')
+        plan_id = self.authorize()
+        run(root, 'branch', 'other')
+        run(root, 'symbolic-ref', 'refs/heads/shipping', 'refs/heads/other')
+        self.assertEqual(run(root, 'branch', '--show-current').strip(), b'other')
+        with self.subTest('grant'), self.assertRaisesRegex(Blocked, 'unsupported_plan_ref'):
+            self.authorize('New')
+        with self.subTest('status'):
+            self.assertFalse(self.service.ledger.plan_status(self.repo, plan_id)['applicable'])
+        out = self.execute(plan_id)
+        self.assertEqual((self.provider.launches, self.provider.prompt_count), (0, 0))
+        self.assertIsNone(out.receipt_id)
 
     def test_plan_cannot_bypass_writable_entrypoint_restrictions(self):
         job = implementation(plan=self.authorize())
