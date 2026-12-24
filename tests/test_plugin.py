@@ -16,6 +16,8 @@ from tools.build_plugin import build
 
 
 class PluginTests(unittest.TestCase):
+    candidate_version = '0.1.10'
+
     def test_balanced_guidance(self):
         stage = build(Path(self.enterContext(tempfile.TemporaryDirectory())) / 'plugin')
         from crossreview.mcp import DESCRIPTIONS, GUIDANCE
@@ -47,7 +49,7 @@ class PluginTests(unittest.TestCase):
             source_version = json.loads(source.read_text())['version']
             self.assertEqual(manifest['name'], 'crossreview')
             self.assertEqual(manifest['version'], source_version)
-            self.assertEqual(manifest['version'], '0.1.9')
+            self.assertEqual(manifest['version'], self.candidate_version)
             self.assertIn('personal', manifest['description'].lower())
             self.assertIn('consent', manifest['interface']['longDescription'].lower())
             self.assertRegex(source_version, r'\A(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}\Z')
@@ -78,17 +80,31 @@ class PluginTests(unittest.TestCase):
                                                             'stroke-linecap', 'stroke-linejoin'})
                     self.assertNotIn('url(', ''.join(path.attrib.values()).lower())
 
-    def test_packaged_release_matches_readme(self):
+    def test_marketplace_describes_balanced_and_resumable_plans(self):
         stage = build(Path(self.enterContext(tempfile.TemporaryDirectory())) / 'plugin')
         manifest = json.loads((stage / '.codex-plugin/plugin.json').read_text())
-        readme = (Path(__file__).resolve().parents[1] / 'README.md').read_text()
-        release = 'v' + manifest['version']
-        notes = f"docs/releases/{manifest['version']}.md"
-        self.assertIn(f'[CrossReview {release}](https://github.com/Odiobill/CrossReview/releases/tag/{release})', readme)
+        for listing in (manifest['description'], manifest['interface']['longDescription']):
+            self.assertIn('Balanced', listing)
+            self.assertIn('resumable plans', listing.lower())
+
+    def test_packaged_candidate_links_to_local_upgrade_and_preserves_published_release(self):
+        stage = build(Path(self.enterContext(tempfile.TemporaryDirectory())) / 'plugin')
+        manifest = json.loads((stage / '.codex-plugin/plugin.json').read_text())
+        root = Path(__file__).resolve().parents[1]
+        readme = (root / 'README.md').read_text()
+        releases = 'https://github.com/Odiobill/CrossReview/releases/tag'
+        notes = f'docs/releases/{self.candidate_version}.md'
+        self.assertIn(f'[CrossReview v0.1.9]({releases}/v0.1.9)', readme)
+        self.assertNotIn(f'{releases}/v{self.candidate_version}', readme)
+        self.assertIn(f'[CrossReview v{self.candidate_version} release candidate]({notes})', readme)
         self.assertIn(f'({notes}#upgrade)', readme)
-        self.assertTrue((Path(__file__).resolve().parents[1] / notes).is_file())
+        self.assertTrue((root / notes).is_file())
+        candidate = (root / notes).read_text()
+        self.assertIn(f"CrossReview {manifest['version']}", candidate)
+        self.assertRegex(candidate, r'(?m)^## Upgrade$')
+        self.assertIn('upgrade_required', candidate)
         for document in (manifest['description'], manifest['interface']['longDescription'],
-                         (stage / 'skills/crossreview/SKILL.md').read_text(), readme):
+                         (stage / 'skills/crossreview/SKILL.md').read_text(), readme, candidate):
             for term in ('consent', 'repository', 'default'):
                 self.assertIn(term, document.lower())
 

@@ -10,24 +10,26 @@
 
 CrossReview is a Linux plugin for Codex. Ask Antigravity for an independent review, a read-only investigation or an implementation in your current checkout. Keep project procedures, decisions and preferences in an optional Git-backed Markdown vault you can edit in Obsidian.
 
-> **[CrossReview v0.1.9](https://github.com/Odiobill/CrossReview/releases/tag/v0.1.9)** · [Release notes and upgrades](docs/releases/0.1.9.md)
+> **Local build** · [CrossReview v0.1.10 release candidate](docs/releases/0.1.10.md) · [Upgrade to the candidate](docs/releases/0.1.10.md#upgrade)
+>
+> **Published** · [CrossReview v0.1.9](https://github.com/Odiobill/CrossReview/releases/tag/v0.1.9) · [Release notes and upgrades](docs/releases/0.1.9.md)
 >
 > Designed for one developer on a trusted Linux machine. External access defaults off for each local repository. Editing needs separate permission. Antigravity uses your current sign-in and native worktree access. [Review the limits](#personal-approval-and-its-limits) before enabling it.
 
-**Development checkout.** Balanced and resumable plans below apply to this local development build. The published 0.1.9 release predates these changes.
+**New in the candidate.** Balanced lets Codex initiate focused read-only investigations after repository consent. Resumable plans let you authorize named implementation work and continue it in a later chat. Both features require the local 0.1.10 candidate.
 
 ## Install in Codex
 
 You need Linux, Python 3.11 or newer, Git and a Codex client with plugin marketplace support. Doctor’s optional anonymous version check requires Bubblewrap (`bwrap`). No Python packages or changes to Superpowers are required.
 
-For a fresh installation from GitHub, run both commands in a terminal.
+For a fresh installation of the published version from GitHub, run both commands in a terminal.
 
 ```sh
 codex plugin marketplace add Odiobill/CrossReview
 codex plugin add crossreview@crossreview
 ```
 
-To install from an existing checkout, replace the first command with `codex plugin marketplace add /absolute/path/to/CrossReview`. If CrossReview is already installed, [upgrade through the same marketplace](docs/releases/0.1.9.md#upgrade).
+For a fresh installation of the **local candidate**, replace the first command with `codex plugin marketplace add /absolute/path/to/CrossReview` pointing to the candidate checkout. If CrossReview is already installed, follow the upgrade instructions for the [local candidate](docs/releases/0.1.10.md#upgrade) or the [published release](docs/releases/0.1.9.md#upgrade). Check the installed version with `codex plugin list --json`.
 
 Open a new Codex session in a disposable Git project with at least one commit and ask for `$crossreview doctor`. For external assignments, install the native Linux Antigravity CLI (agy 1.6.1), use its normal desktop sign-in, and make its trusted executable available on PATH. CrossReview recognizes the packaged `/usr/bin/agy` shim with `/usr/lib/antigravity-cli/agy`, or a native executable at a supported path such as `~/.local/bin/agy` or `/usr/local/bin/agy`. Install only one copy of CrossReview per profile.
 
