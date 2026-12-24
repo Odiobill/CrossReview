@@ -6,6 +6,8 @@ This checklist covers one developer using stock Codex and native Antigravity on 
 
 | Capability | Evidence | Scope |
 | --- | --- | --- |
+| 0.1.10 release and upgrades | [Release verification](0.1.10-release.md) | Both marketplace upgrades, permission migration, duplicate handling and offline revocation on the final package. |
+| 0.1.10 cross-chat implementation | [Desktop repeat](0.1.10-desktop-repeat.md) | Signed in on the earlier build at `bf60e6d`. Two handoffs, independent verification, plan completion and disable. Presentation of a separate write form remains unknown. |
 | 0.1.9 reviews and upgrades | [Offline verification](0.1.9-offline.md) | Both marketplace upgrades verified at `9aca89e`. The earlier `60dd073` candidate passed simulated app-server checks and [signed-in Desktop trials](0.1.9-desktop-live.md) for correction and mixed reviews. |
 | 0.1.8 package and upgrades | [Offline verification](0.1.8-offline.md) | Stock installer and installed launcher at `f6870a5` with synthetic fixtures. |
 | Review and read-only investigation | [Review](2026-12-23-native-verdict-validation.md) and [investigation](2026-12-23-native-delegation.md) | Signed-in internal controller at `7f2993c` (0.1.5). |
@@ -14,7 +16,7 @@ This checklist covers one developer using stock Codex and native Antigravity on 
 | Interrupted edit | [Stock app-server recovery](2026-12-23-writable-stock-codex.md#cli-and-app-server) | Simulated process loss after a write. The partial file survived and status exposed an uncertain receipt. |
 | Signed-in CLI, live interruption and live action approval | No live evidence | Excluded from the claims for this release. |
 
-The shipping package predates the receipt cancellation fix and updated skill. Keep the original revision on these results. Never relabel a historical trial as a run on a later build. Paid fallback is requested off. Billing and account identity remain unverified.
+The 0.1.7 shipping package predates the receipt cancellation fix and updated skill. Keep the original revision on these results. Never relabel a historical trial as a run on a later build. Paid fallback is requested off. Billing and account identity remain unverified.
 
 ## Before publishing
 
