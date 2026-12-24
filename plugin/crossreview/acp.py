@@ -32,6 +32,7 @@ class Reply:
     text: str
     model: str
     status: str
+    permission_reasons: tuple[str, ...] = ()
 
 
 def _unique_object(pairs: list[tuple]) -> Json:
@@ -250,50 +251,67 @@ def _render_permission(call: Json) -> tuple[str | None, str | None]:
     return (details, None) if details else (None, 'permission_details_too_large')
 
 
-def _permission_details(call: Json) -> str | None:
-    return _render_permission(call)[0]
-
-
-def _once_option(options: object) -> str | None:
+def _once_option(options: object) -> tuple[str | None, str | None]:
+    if options is None:
+        return None, 'permission_option_missing'
     if not isinstance(options, list):
-        return None
+        return None, 'permission_options_invalid'
     ids = set()
     choice = None
     for option in options:
         if not isinstance(option, dict):
-            return None
+            return None, 'permission_options_invalid'
         kind = option.get('kind')
         ident = option.get('optionId')
         if (kind not in ('allow_once', 'allow_always', 'reject_once', 'reject_always')
-                or not _nonblank(ident) or ident in ids
+                or not _nonblank(ident)
                 or 'name' in option and not _nonblank(option['name'])):
-            return None
+            return None, 'permission_options_invalid'
+        if ident in ids or (kind == 'allow_once' and choice is not None):
+            return None, 'permission_option_ambiguous'
         ids.add(ident)
         if kind == 'allow_once':
-            if choice is not None:
-                return None
             choice = ident
-    return choice
+    return (choice, None) if choice else (None, 'permission_option_missing')
+
+
+# Only local codes cross the protocol boundary. A client decline need not
+# indicate that a human saw the form.
+_PERMISSION_REASONS = {
+    'form_unavailable': 'permission_form_unavailable',
+    'noninteractive': 'permission_noninteractive',
+    'form_error': 'permission_form_error',
+    'decline': 'permission_declined',
+    'cancel': 'permission_cancelled',
+    'timeout': 'permission_timeout',
+}
 
 
 def _permission(transport: _Transport, message: Json, calls: dict[str, Json],
-                ask: AskPermission | None, authorized: Callable[[], bool], current: Callable[[], bool]) -> None:
+                ask: AskPermission | None, authorized: Callable[[], bool], current: Callable[[], bool],
+                reasons: dict[str, None]) -> None:
     params = message['params']
     if not isinstance(params.get('toolCall'), dict) or 'result' in message or 'error' in message:
         raise Blocked('acp_malformed')
     call = _merge_call(calls, params['toolCall'])
-    option = _once_option(params.get('options'))
+    option, reason = _once_option(params.get('options'))
     outcome = {'outcome': 'cancelled'}
-    if ask and option and (details := _permission_details(call)):
-        _authorization(authorized)
-        transport.remaining()
-        if ask(details, transport.deadline, current) == 'accept':
-            outcome = {'outcome': 'selected', 'optionId': option}
 
     def check():
         _authorization(authorized)
         transport.remaining()
 
+    if option:
+        details, reason = _render_permission(call)
+        if details:
+            check()
+            answer = ask(details, transport.deadline, current) if ask else 'form_unavailable'
+            if answer == 'accept':
+                outcome = {'outcome': 'selected', 'optionId': option}
+            else:
+                reason = _PERMISSION_REASONS.get(answer, 'permission_invalid_response')
+    if reason:
+        reasons[reason] = None
     transport.send({'id': message['id'], 'result': {'outcome': outcome}}, before_write=check)
 
 
@@ -431,6 +449,12 @@ def _session_selection(session: Json, model: str) -> set[str]:
     return fields
 
 
+class InterruptedTurn(Blocked):
+    def __init__(self, code: str, permission_reasons: tuple[str, ...]):
+        super().__init__(code)
+        self.permission_reasons = permission_reasons
+
+
 def run_turn(process: SessionProcess, destination: Destination, package: Package,
              authorized: Callable[[], bool], mark_submitted: Callable[[], bool],
              timeout_s: float = 300, *, heartbeat: Callable[[], bool] | None = None,
@@ -498,19 +522,33 @@ def run_turn(process: SessionProcess, destination: Destination, package: Package
                    before_write=before_prompt if personal else None)
     if on_sent:
         on_sent()
+    # Keep one entry per fixed code, independent of the number of requests.
+    reasons: dict[str, None] = {}
+    try:
+        return _read_reply(transport, session_id, session_model, selection, personal,
+                           authorized, heartbeat or authorized, ask_permission, reasons)
+    except Blocked as error:
+        if reasons and error.code in ('acp_incomplete', 'acp_timeout', 'acp_transport_failed'):
+            raise InterruptedTurn(error.code, tuple(reasons)) from error
+        raise
+
+
+def _read_reply(transport: _Transport, session_id: str, session_model: str, selection: set[str], personal: bool,
+                authorized: Callable[[], bool], current: Callable[[], bool], ask_permission: AskPermission | None,
+                reasons: dict[str, None]) -> Reply:
     chunks = []
     size = 0
     calls: dict[str, Json] = {}
     request_ids: set[int | str] = set()
     while True:
         message = transport.receive()
-        _authorization(heartbeat or authorized)
+        _authorization(current)
         method = message.get('method')
         if method is None:
             result = _result(message, 3, personal=personal)
             if result.get('stopReason') != 'end_turn' or not ''.join(chunks).strip():
                 raise Blocked('acp_incomplete')
-            return Reply(''.join(chunks), session_model, 'end_turn')
+            return Reply(''.join(chunks), session_model, 'end_turn', tuple(reasons))
         params = message.get('params')
         if not isinstance(params, dict) or params.get('sessionId') != session_id:
             raise Blocked('acp_invalid_session')
@@ -525,7 +563,7 @@ def run_turn(process: SessionProcess, destination: Destination, package: Package
                 raise Blocked('acp_malformed')
             request_ids.add(request_id)
             if method == 'session/request_permission':
-                _permission(transport, message, calls, ask_permission, authorized, heartbeat or authorized)
+                _permission(transport, message, calls, ask_permission, authorized, current, reasons)
             else:
                 transport.send({'id': message['id'], 'error': {'code': -32601, 'message': 'Unsupported method'}})
             continue

@@ -206,7 +206,7 @@ class PlanExecution(unittest.TestCase):
             self.path.write_text('edit ' + str(len(forms)))
             message = permission(1, dict(toolCallId='run', title='Run tests'))['message']
             acp._permission(Transport(), message, {}, provider.ask_permission,
-                            provider.authorized, provider.heartbeat)
+                            provider.authorized, provider.heartbeat, {})
 
         def allow_once(details, deadline, current):
             self.revoke(plan_id if forms else other)

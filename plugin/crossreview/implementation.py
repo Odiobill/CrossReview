@@ -5,6 +5,7 @@ from hashlib import sha256
 import signal
 
 from . import changes, screen
+from .acp import InterruptedTurn
 from .contracts import Blocked, Outcome
 from .isolation import LaunchAuthorization
 from .provider import ProviderNotReady, personal_destination, require_ready
@@ -204,8 +205,13 @@ def _dispatch(service, host, before, package, grant, claim, cancel, ask_permissi
                 with service._watch(process, current):
                     reply = service.turn(process, grant.dest, package, authorized, submitted,
                                          heartbeat=current, ask_permission=ask_permission, on_sent=sent)
+                    if reply.permission_reasons:
+                        metadata['permission_reasons'] = reply.permission_reasons
             except Blocked as error:
                 reasons.append(error.code)
+                if isinstance(error, InterruptedTurn):
+                    metadata['permission_reasons'] = error.permission_reasons
+                    reasons.extend(error.permission_reasons)
             except Exception:
                 reasons.append('provider_failed')
         # The native guard exits with the child's status. During normal

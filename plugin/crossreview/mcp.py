@@ -274,6 +274,8 @@ def _choice(reply, field):
         return 'invalid_response'
     action = reply.get('action')
     if action in ('decline', 'cancel'):
+        if field == 'allow_once' and not isinstance(reply.get('content', {}), dict):
+            return 'invalid_response'
         return action
     content = reply.get('content')
     if action == 'accept' and isinstance(content, dict) and set(content) == {field}:
@@ -323,6 +325,8 @@ class _Call:
             if self.cancel.is_set():
                 return 'cancel'
             if not self.forms:
+                if field == 'allow_once':
+                    return 'form_unavailable' if self.interactive else 'noninteractive'
                 self.consent = 'unsupported' if self.interactive else 'noninteractive'
                 return 'form_unavailable'
             # Publish the entire new correlation under the reader's lock.
@@ -348,6 +352,8 @@ class _Call:
                     self.consent = choice
         if self.cancel.is_set() or choice == 'cancel':
             return 'cancel'
+        if field == 'allow_once':
+            return choice
         return choice if choice in ('accept', 'decline') else 'form_unavailable'
 
     def _manage(self, service, host, args):

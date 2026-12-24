@@ -171,14 +171,20 @@ def run(mode="normal"):
     if phase == "permissions":
         script = json.loads(case)
         for step in script["steps"]:
+            if step.get("close_input"):
+                os.close(sys.stdin.fileno())
+                send(**step["message"])
+                return
             send(**step["message"])
             if "expect" in step:
                 answer = receive()
                 assert answer == dict(jsonrpc="2.0", id=step["message"]["id"],
                                       result=dict(outcome=step["expect"]))
+        if script["text"] is None:
+            return  # Early EOF after responding to the last permission.
         send(method="session/update", params=dict(sessionId="session", update=dict(
             sessionUpdate="agent_message_chunk", content=dict(type="text", text=script["text"]))))
-        result(request, stopReason="end_turn")
+        result(request, stopReason=script.get("stopReason", "end_turn"))
         return
     params = {
         "sessionId": "session", "toolCall": {"kind": "read", "toolCallId": "call", "rawInput": {"path": "a"}},

@@ -10,7 +10,7 @@ from threading import Event, Lock, Thread
 from time import monotonic
 
 from . import implementation
-from .acp import AskPermission, PersonalProvider, doctor_version
+from .acp import AskPermission, InterruptedTurn, PersonalProvider, doctor_version
 from .contracts import (Assignment, Blocked, Host, Json, Outcome, REVIEW_KINDS,
                         validate_implementation, validate_origin)
 from .isolation import ConfinementCheck, LaunchAuthorization
@@ -439,6 +439,8 @@ class Service:
             with self.launch(snapshot.repo.root, grant.dest, launch) as process, _watch(process, current):
                 reply = self.turn(process, grant.dest, package, authorized, submitted, heartbeat=current,
                                   ask_permission=ask_permission)
+            if reply.permission_reasons:
+                metadata['permission_reasons'] = reply.permission_reasons
             if reply.model != grant.dest.model:
                 raise Blocked('model_mismatch')
             references = snapshot.tracked | package.files.keys() | snapshot.before.keys()
@@ -460,6 +462,9 @@ class Service:
             if isinstance(error, ProviderNotReady):
                 readiness_reasons = error.reasons
             reason = error.code
+            if isinstance(error, InterruptedTurn):
+                metadata['permission_reasons'] = error.permission_reasons
+                reason = (error.code, *error.permission_reasons)
         except Exception:
             reason = 'provider_failed'
 

@@ -20,9 +20,11 @@ from crossreview.provider import personal_status
 from crossreview.repository import resolve
 from crossreview.service import Service
 from crossreview.state import Store
+from tests.cases import edit_wire
 from tests.fakes import Provider
 from tests.repos import link, make_repo, run
-from tests.test_acp import permission, script
+from tests.test_acp import ALLOW, ALWAYS, permission, script
+from tests.test_implementation import report
 from tests.test_profile import seed_v3
 
 
@@ -829,16 +831,11 @@ class ProtocolTests(unittest.TestCase):
         self.assertIn('session', status['readiness']['summary'])
         self.service.read_quota.assert_not_called()
 
-    def native_review(self, *allow, interactive=True):
-        call = dict(toolCallId='tool', kind='execute', title='Run tests',
-                    rawInput=dict(command='run tests'), rawOutput='private output')
-        steps = [permission(i, call, allow=answer) for i, answer in enumerate(allow, 10)]
-
+    def native_peer(self, mode):
         @contextmanager
         def launch(root, dest, authorized):
             self.assertTrue(authorized())
-            peer = _start([sys.executable, '-B', 'tests/fixtures/acp_peer.py',
-                           script(steps, self.provider.text)], root)
+            peer = _start([sys.executable, '-B', 'tests/fixtures/acp_peer.py', mode], root)
             try:
                 yield peer
             finally:
@@ -847,6 +844,12 @@ class ProtocolTests(unittest.TestCase):
         self.provider.status = personal_status()
         self.service.launch = launch
         self.service.turn = run_turn
+
+    def native_review(self, *allow, interactive=True):
+        call = dict(toolCallId='tool', kind='execute', title='Run tests',
+                    rawInput=dict(command='run tests'), rawOutput='private output')
+        steps = [permission(i, call, allow=answer) for i, answer in enumerate(allow, 10)]
+        self.native_peer(script(steps, self.provider.text))
         self.init()
         if not interactive:
             self.call(2, 'manage', action='enable')
@@ -862,8 +865,120 @@ class ProtocolTests(unittest.TestCase):
 
     def test_saved_enrollment_cannot_answer_noninteractive_permission(self):
         self.native_review(False, interactive=False)
-        self.assertEqual(self.result(1)['state'], 'complete')
+        result = self.result(1)
+        self.assertEqual(result['state'], 'complete')
+        self.assertEqual(result['metadata'].get('permission_reasons'), ['permission_noninteractive'])
+        self.assertNotIn('consent', result)
         self.assertEqual(len(self.forms), 1)
+
+    def test_permission_unsupported_after_enrollment(self):
+        call = dict(toolCallId='tool', title='Run tests')
+        self.native_peer(script([permission(1, call)], self.provider.text))
+        root = Path(next(iter(self.meta['workspaces'])))
+        self.service.manage(Host(root, None, 'main', False), 'enable', lambda _: 'accept')
+        self.init(forms=False)
+        self.call(1)
+        result = self.result(1)
+        self.assertEqual(result['state'], 'complete')
+        self.assertEqual(result['metadata'].get('permission_reasons'), ['permission_form_unavailable'])
+        self.assertNotIn('consent', result)
+        self.assertFalse(self.forms)
+
+    def test_permission_preflight_reasons_survive_edit_eof(self):
+        call = dict(toolCallId='private-call-id', title='Create file', kind='edit')
+        steps = [permission(10, call, options=[ALWAYS]),
+                 permission(11, call, options=[ALLOW, dict(ALLOW, optionId='private-id')]),
+                 permission(12, call, options=[dict(ALLOW, name=42)]),
+                 permission(13, dict(toolCallId='private-call-id')),
+                 permission(14, dict(call, rawInput=dict(text='private-body' * 2000)))]
+        self.native_peer(script(steps, None))
+        self.init()
+        self.call(1, 'delegate', **dict(edit_wire(), write_paths=['test_postage.py']))
+        self.send(id=self.read()['id'], result=dict(action='accept', content=dict(enable=True)))
+        result = self.result(1)
+        self.assertEqual(len(self.forms), 1)
+        self.assertEqual((result['state'], result['route'], result['decision']), ('incomplete', 'none', None))
+        self.assertEqual(result['details']['observation']['changed_paths'], [])
+        self.assertTrue(result['metadata']['prompt_sent'])
+        reasons = ['permission_option_missing', 'permission_option_ambiguous', 'permission_options_invalid',
+                   'permission_details_invalid', 'permission_details_too_large']
+        self.assertEqual(result['limitations'], ['acp_incomplete', *reasons])
+        self.assertEqual(result['metadata']['permission_reasons'], reasons)
+        self.assertNotIn('private-', json.dumps(result))
+        self.call(2, 'manage', action='status')
+        recent = self.result(2)['recent'][0]
+        self.assertEqual((recent['id'], recent['state']), (result['receipt_id'], 'uncertain'))
+
+    def test_permission_decline_on_cancelled_investigation(self):
+        step = permission(10, dict(toolCallId='tool', title='Read file'))
+        self.native_peer('permissions:' + json.dumps(dict(steps=[step], text='partial', stopReason='cancelled')))
+        self.init()
+        self.call(1, 'delegate', **dict(self.job, kind='delegate'))
+        self.send(id=self.read()['id'], result=dict(action='accept', content=dict(enable=True)))
+        self.send(id=self.read()['id'], result=dict(action='decline'))
+        result = self.result(1)
+        self.assertEqual((result['state'], result['route'], result['decision']), ('unavailable', 'none', None))
+        self.assertEqual(result['limitations'], ['acp_incomplete', 'permission_declined'])
+        self.assertEqual(result['consent'], 'accept')
+        self.assertNotIn('partial', json.dumps(result))
+
+    def test_permission_malformed_decline_is_not_a_valid_client_decline(self):
+        step = permission(10, dict(toolCallId='tool', title='Optional check'))
+        self.native_peer(script([step], report(status='unchanged', changed_paths=[])))
+        self.init()
+        self.call(1, 'delegate', **dict(edit_wire(), write_paths=['test_postage.py']))
+        self.send(id=self.read()['id'], result=dict(action='accept', content=dict(enable=True)))
+        self.send(id=self.read()['id'], result=dict(action='decline', content='private-error'))
+        result = self.result(1)
+        self.assertEqual((result['state'], result['decision']), ('complete', 'reported'))
+        self.assertEqual(result['metadata']['permission_reasons'], ['permission_invalid_response'])
+        self.assertNotIn('private-error', json.dumps(result))
+
+    def test_permission_error_on_empty_review(self):
+        self.provider.text = ''
+        self.native_review(False)
+        self.send(id=self.read()['id'], error=dict(code=-32603, message='private-error'))
+        result = self.result(1)
+        self.assertEqual(result['limitations'], ['acp_incomplete', 'permission_form_error'])
+        self.assertEqual(result['consent'], 'accept')
+        self.assertNotIn('private-error', json.dumps(result))
+
+    def test_permission_cancellation_survives_closed_peer_input(self):
+        step = permission(10, dict(toolCallId='tool', title='Read file'))
+        self.native_peer(script([dict(step, close_input=True)]))
+        self.init()
+        self.call(1)
+        self.send(id=self.read()['id'], result=dict(action='accept', content=dict(enable=True)))
+        self.send(id=self.read()['id'], result=dict(action='cancel'))
+        result = self.result(1)
+        self.assertEqual(result['limitations'], ['acp_transport_failed', 'permission_cancelled'])
+        self.assertIsNone(result['decision'])
+
+    def test_permission_complete_new_file_requires_separate_approval_after_inspection(self):
+        path = 'test_postage.py'
+        body = 'from shipping import free_postage\n' + ''.join(
+            f'assert free_postage({value}) is False\n' for value in range(90))
+        read = dict(toolCallId='read', title='Inspect shipping', kind='read', rawInput=dict(path='shipping.py'))
+        write = dict(toolCallId='write', title='Add tests', kind='edit', rawInput=dict(path=path, text=body),
+                     content=[dict(type='diff', path=path, newText=body)])
+        self.native_peer(script([permission(10, read, allow=True), permission(11, write, allow=True)], None))
+        self.init()
+        self.call(1, 'delegate', **dict(edit_wire(), write_paths=[path]))
+        self.send(id=self.read()['id'], result=dict(action='accept', content=dict(enable=True)))
+        inspect = self.read()
+        self.assertIn('shipping.py', inspect['params']['message'])
+        self.send(id=inspect['id'], result=dict(action='accept', content=dict(allow_once=True)))
+        edit = self.read()
+        self.assertNotEqual(edit['id'], inspect['id'])
+        self.assertEqual(edit['params']['requestedSchema']['required'], ['allow_once'])
+        details = json.loads(edit['params']['message'].split('\n\n', 1)[1])
+        self.assertEqual(details['rawInput'], dict(path=path, text=body))
+        self.assertEqual(details['identicalFields'], {'content[0].newText': 'rawInput.text'})
+        self.send(id=edit['id'], result=dict(action='accept', content=dict(allow_once=True)))
+        result = self.result(1)
+        self.assertEqual(result['limitations'], ['acp_incomplete'])
+        self.assertNotIn('permission_reasons', result['metadata'])
+        self.assertNotIn('free_postage', json.dumps(result))
 
     def test_permission_requires_fresh_correlated_form_each_time(self):
         previous = self.native_review(True, False, False, False, False, True)
@@ -884,6 +999,9 @@ class ProtocolTests(unittest.TestCase):
             previous = form['id']
         result = self.result(1)
         self.assertEqual(result['decision'], 'open')
+        self.assertEqual(result['metadata'].get('permission_reasons'),
+                         ['permission_declined', 'permission_cancelled', 'permission_invalid_response'])
+        self.assertEqual(result['consent'], 'accept')
         self.assertNotIn('observed_reads', result['metadata'])
         self.assertNotIn('run tests', json.dumps(result))
 
@@ -912,7 +1030,9 @@ class ProtocolTests(unittest.TestCase):
             next_form = self.read()
             self.send(id=expired['id'], result=dict(action='accept', content=dict(allow_once=True)))
             self.send(id=next_form['id'], result=dict(action='accept', content=dict(allow_once=True)))
-            self.assertEqual(self.result(1)['state'], 'complete')
+            result = self.result(1)
+            self.assertEqual(result['state'], 'complete')
+            self.assertEqual(result['metadata'].get('permission_reasons'), ['permission_timeout'])
 
     def test_malformed_enable_reply(self):
         self.init()
