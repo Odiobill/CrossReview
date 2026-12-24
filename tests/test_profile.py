@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
+from unittest.mock import patch
 
 from crossreview.contracts import Host
 from crossreview.provider import personal_destination, personal_status
@@ -41,6 +42,44 @@ class ProfileTests(unittest.TestCase):
         self.provider = Provider()
         self.provider.status = personal_status()
         self.service = Service(self.store, self.provider)
+
+    def test_investigation_cannot_enroll(self):
+        store, key, dest, provider = self.store, self.key, self.dest, self.provider
+        job = replace(self.job, kind='delegate', origin='controller')
+
+        def refused(reason):
+            with self.subTest(reason=reason):
+                service = Service(Store(store.path), provider)
+                out = service.execute(self.host, job, self.fail, Event())
+                self.assertEqual((out.route, provider.prompt_count), ('none', 0))
+                self.assertIn(reason, out.limitations)
+
+        refused('missing')
+        seed_v3(store, key, editing=True)
+        refused('upgrade_required')
+        pending = store.begin(key, dest, 'upgrade', False)
+        refused('awaiting')
+        store.decide(pending, 'decline')
+        refused('declined')
+        self.service.manage(self.host, 'enable', Decisions('accept'))
+        old = store.status(key, dest)
+        store.disable(key)
+        refused('disabled')
+        self.service.manage(self.host, 'enable', Decisions('accept'))
+        with patch.object(Store, 'status', return_value=old):
+            refused('authorization_withdrawn')
+        store.disable(key)
+        with store.transaction() as con:
+            store.reserve_vault(con, key)
+        refused('vault_reserved')
+
+    def test_account_specific_permission_does_not_allow_investigations(self):
+        provider = Provider()
+        service = Service(self.store, provider)
+        service.manage(self.host, 'enable', Decisions('accept'))
+        job = replace(self.job, kind='delegate', origin='controller')
+        out = service.execute(self.host, job, self.fail, Event())
+        self.assertEqual((out.route, provider.prompt_count), ('none', 0))
 
     def test_upgrade_requires_consent(self):
         store, key, dest, provider = self.store, self.key, self.dest, self.provider

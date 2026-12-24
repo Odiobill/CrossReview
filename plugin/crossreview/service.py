@@ -10,7 +10,8 @@ from time import monotonic
 
 from . import implementation
 from .acp import AskPermission, PersonalProvider, doctor_version
-from .contracts import Assignment, Blocked, Host, Json, Outcome, REVIEW_KINDS, validate_implementation
+from .contracts import (Assignment, Blocked, Host, Json, Outcome, REVIEW_KINDS,
+                        validate_implementation, validate_origin)
 from .isolation import ConfinementCheck, LaunchAuthorization
 from .provider import (MODEL, PERSONAL_VERSION, PROVIDER, RUNTIME_GUIDANCE,
                        ProviderNotReady, ProviderStatus, blockers,
@@ -237,13 +238,14 @@ class Service:
                 ask_permission: AskPermission | None = None) -> Outcome:
         try:
             validate_implementation(job)
+            validate_origin(job, host)
         except Blocked as error:
             return _result('unavailable', error.code)
         if job.kind == 'implement':
             if host.local_only or host.role not in (None, 'main'):
                 return _result('unavailable', 'restricted_controller')
             return implementation.execute(self, host, job, ask, cancel, ask_permission)
-        if host.local_only or host.role == 'child' or (job.kind == 'delegate' and job.origin != 'user'):
+        if host.local_only or host.role == 'child':
             return _result('unavailable', 'restricted_controller')
         if cancel.is_set():
             return _result('pending', 'cancelled')
@@ -261,18 +263,25 @@ class Service:
                 dest = consent_destination(status)
                 grant = self.store.status(repo.key, dest)
                 return self._unsent(host, snapshot, grant, cancel, error.reasons)
-            key = ((job.run, job.gate, job.round) if job.origin == 'workflow'
-                   else host.request_id or (job.kind, job.worktree_id, job.target_mode))
-            assignment = sha256(repr(key).encode()).hexdigest()
-            try:
-                grant = self._authorize(host, repo, dest, assignment, ask, cancel,
-                                        allow_upgrade=job.origin == 'user')
-            except ProviderNotReady as error:
-                return _result('incomplete', error.reasons, unsent=True)
+            if job.origin == 'controller':
+                grant = self.store.status(repo.key, dest)
+                profile = self.store.profile(repo.key, dest)
+                if not profile['automatic_investigations']:
+                    return self._unsent(host, snapshot, grant, cancel, profile['state'])
+            else:
+                key = ((job.run, job.gate, job.round) if job.origin == 'workflow'
+                       else host.request_id or (job.kind, job.worktree_id, job.target_mode))
+                assignment = sha256(repr(key).encode()).hexdigest()
+                try:
+                    grant = self._authorize(host, repo, dest, assignment, ask, cancel,
+                                            allow_upgrade=job.origin == 'user')
+                except ProviderNotReady as error:
+                    return _result('incomplete', error.reasons, unsent=True)
             if cancel.is_set() or grant.decision in ('awaiting', 'stale', 'cancelled'):
                 return _result('pending', 'consent_pending')
             if not self.store.current(grant):
-                return self._unsent(host, snapshot, grant, cancel, grant.decision)
+                reason = 'authorization_withdrawn' if job.origin == 'controller' else grant.decision
+                return self._unsent(host, snapshot, grant, cancel, reason)
             if resolve(host.primary, job.worktree_id) != repo or freeze(repo, job) != snapshot:
                 return _result('pending', 'inputs_changed')
             try:

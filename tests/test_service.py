@@ -9,11 +9,11 @@ import unittest
 from unittest.mock import patch
 
 from crossreview.contracts import Host
-from crossreview.provider import require_ready
+from crossreview.provider import personal_status, require_ready
 from crossreview.repository import resolve
 from crossreview.service import Service
 from crossreview.state import Store
-from tests.cases import case
+from tests.cases import case, implementation
 from tests.fakes import Decisions, Provider, cancel_while_reader_blocks
 from tests.repos import link, make_repo, run
 
@@ -46,6 +46,65 @@ class ServiceTests(unittest.TestCase):
         capture.write_bytes(b'RIFF\x00image')
         run(self.repo.root, 'add', 'capture.webp')
         return capture
+
+    def investigation(self):
+        self.provider.status = personal_status()
+        self.provider.text = json.dumps(dict(kind='delegate', text='Updated file',
+                                             sources=['file.txt'], limitations=[]))
+        self.service.manage(self.host, 'enable', Decisions('accept'))
+        self.ask = self.fail
+        self.job = replace(self.job, kind='delegate', origin='controller')
+
+    def test_controller_investigation_only(self):
+        self.investigation()
+        for host in (replace(self.host, role='child'), replace(self.host, role='other'),
+                     replace(self.host, local_only=True)):
+            out = self.service.execute(host, self.job, self.fail, Event())
+            self.assertEqual(out.state, 'unavailable')
+        for job in (implementation(origin='controller'), replace(self.job, kind='ordinary'),
+                    replace(self.job, target_mode='draft'), replace(self.job, run='r'),
+                    replace(self.job, gate='g'), replace(self.job, round=0),
+                    replace(self.job, task_id='t'), replace(self.job, plan='p'),
+                    replace(self.job, write_paths=('file.txt',)), replace(self.job, include_existing=('file.txt',)),
+                    replace(self.job, origin='workflow', run='r', gate='g', round=0)):
+            with self.subTest(job=job):
+                out = self.service.execute(self.host, job, self.fail, Event())
+                self.assertEqual((out.state, out.route), ('unavailable', 'none'))
+        self.assertEqual(self.provider.prompt_count, 0)
+
+    def test_investigation_reuses_consent(self):
+        self.investigation()
+        provider = self.provider
+        restarted = Service(Store(self.store.path), provider)
+        with patch.object(restarted, 'turn', wraps=provider.run_turn) as turn:
+            out = self.execute(restarted)
+            self.assertEqual(out.decision, 'delivered')
+            package = turn.call_args.args[2]
+            self.assertNotIn(b'"origin"', package.prompt)
+        duplicate = self.execute()
+        self.assertEqual((duplicate.state, duplicate.receipt_id), ('pending', out.receipt_id))
+        self.assertEqual(provider.prompt_count, 1)
+
+    def test_investigation_loses_consent_before_prompt(self):
+        self.investigation()
+        self.provider.before_prompt = self.disable
+        out = self.execute()
+        self.assertIn('authorization_withdrawn', out.limitations)
+        self.assertEqual((out.route, self.provider.prompt_count), ('none', 0))
+
+    def test_investigation_unready_or_malformed_never_falls_back(self):
+        self.investigation()
+        self.provider.status = personal_status(('missing_runtime',))
+        out = self.execute()
+        self.assertEqual((out.route, self.provider.prompt_count), ('none', 0))
+        self.assertIn('missing_runtime', out.limitations)
+        self.provider.status = personal_status()
+        self.provider.text = 'not JSON'
+        out = self.execute()
+        self.assertEqual((out.route, self.provider.prompt_count), ('none', 1))
+        self.assertIn('invalid_response', out.limitations)
+        self.assertEqual(self.execute(self.other).route, 'none')
+        self.assertEqual(self.provider.prompt_count, 1)
 
     def test_mixed_approval_requires_local_verification(self):
         capture = self.add_capture()

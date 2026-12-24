@@ -33,8 +33,13 @@ same scope. Fallback completes no review. Pending or failed work never clears a 
 When metadata.binary_changes is present, the review covers text only. Keep the
 gate open on verify_binaries until Codex checks the relevant binary evidence
 at the reviewed revisions and records the results. An open verdict stays open.
-Keep ordinary coding, self-review and verification local. Use delegate only for
-explicit user requests. Use kind=delegate for read-only work. Use kind=implement
+Keep ordinary coding, self-review and verification local. Check passive manage
+status for the target repository and checkout when external work becomes relevant.
+Only with active Balanced consent may you initiate a focused read-only investigation
+of a concrete question that materially affects the task. Announce the question and
+scope, then use kind=delegate, origin=controller and target_mode=working or committed.
+Never use it to enroll, draft or clear a review gate. Use kind=delegate with
+origin=user for explicit read-only requests including drafts. Use kind=implement
 only for edits explicitly assigned to Antigravity for one task or named plan.
 A plan covers in-scope tasks and fixes without asking again. Track intent and
 boundaries in conversation. Stop on withdrawal, completion,
@@ -52,7 +57,7 @@ CrossReview has one personal mode for one developer on a trusted machine.
 External use defaults off per local repository. Only the Codex consent form
 can grant access across linked worktrees until disabled. Implementation requires
 both grant and implementation_grant. A single form can request both. Never treat
-chat text as repository consent or consent as permission to delegate a task.
+chat text as repository consent or editing consent as an assignment to edit.
 Use manage for explicit management. Status is passive. Doctor may check the CLI
 version anonymously offline. Report stored grants separately from readiness and
 blockers. The optional version_check cannot grant consent. Live sessions must
@@ -86,8 +91,10 @@ DESCRIPTIONS = dict(review='Request an independent review of a specific revision
                            'For origin=workflow supply run, gate and round (initial round=0). '
                            'For mixed changes, Codex must verify relevant binaries before clearing the gate. '
                            'With repository consent, Antigravity gets native worktree and profile access.',
-                    delegate='Explicit user requests only. Use kind=delegate for read-only investigations or drafts. '
-                             'Use kind=implement for edits assigned to Antigravity for one task or named plan. '
+                    delegate='Use kind=delegate with origin=user for explicit read-only requests or drafts. '
+                             'Only active Balanced consent allows origin=controller for focused read-only '
+                             'investigations of working or committed targets. Use kind=implement only for edits '
+                             'explicitly assigned to Antigravity for one task or named plan. '
                              'Requires consent for native worktree and profile access plus editing consent for '
                              'implementation. Partial changes may remain. No local fallback.',
                     manage='Enable reviews or implementation via repository consent forms, disable implementation '

@@ -521,6 +521,24 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(self.provider.prompt_count, 0)
         self.service.read_quota.assert_not_called()
 
+    def test_investigation_discovery_and_upgrade_boundary(self):
+        self.legacy_editing()
+        self.init()
+        self.send(id=1, method='tools/list')
+        tools = {t['name']: t for t in self.read()['result']['tools']}
+        self.assertIn('controller', tools['delegate']['inputSchema']['properties']['origin']['enum'])
+        self.assertNotIn('controller', tools['review']['inputSchema']['properties']['origin']['enum'])
+        for guidance in (self.instructions, tools['delegate']['description']):
+            self.assertIn('origin=controller', guidance)
+            self.assertIn('Balanced', guidance)
+        self.call(2, 'delegate', **dict(self.job, kind='delegate', origin='controller'))
+        out = self.result(2)
+        self.assertEqual(out['route'], 'none')
+        self.assertIn('upgrade_required', out['limitations'])
+        self.assertFalse(self.forms)
+        self.assertEqual(self.provider.prompt_count, 0)
+        self.service.read_quota.assert_not_called()
+
     def test_implementation_discovery(self):
         self.init()
         self.send(id=1, method='tools/list')

@@ -118,7 +118,7 @@ def schemas() -> Json:
                    'required': ['kind', 'purpose', 'origin', 'target_mode', 'deliverable'],
                    'properties': dict(common, kind={'enum': list(kinds)})}
             for tool, kinds in [('review', REVIEW_KINDS), ('delegate', ('delegate', 'implement'))]}
-    result['delegate']['properties'].update(EDIT_FIELDS)
+    result['delegate']['properties'].update(EDIT_FIELDS, origin={'enum': ['user', 'controller']})
     return result
 
 
@@ -200,6 +200,21 @@ def validate_implementation(job: Assignment) -> None:
             raise Blocked('invalid_implementation')
 
 
+def validate_origin(job: Assignment, host: Host) -> None:
+    if job.origin == 'controller':
+        if (host.role not in (None, 'main') or job.kind != 'delegate'
+                or job.target_mode not in ('working', 'committed')
+                or any(getattr(job, key) is not None for key in WORKFLOW_FIELDS)):
+            raise Blocked('restricted_controller')
+    elif job.origin == 'workflow':
+        if job.kind not in REVIEW_KINDS:
+            raise Blocked('explicit_request_required')
+        if any(getattr(job, key) is None for key in WORKFLOW_FIELDS):
+            raise Blocked('workflow_identity_required')
+    elif job.origin != 'user':
+        raise Blocked('invalid_arguments')
+
+
 def parse(tool: str, args: Json, host: Host) -> Assignment:
     if host.local_only or host.role == 'child':
         raise Blocked('local_only' if host.local_only else 'child_controller')
@@ -214,11 +229,6 @@ def parse(tool: str, args: Json, host: Host) -> Assignment:
     elif args.keys() & EDIT_FIELDS.keys():
         raise Blocked('invalid_implementation')
     origin = args['origin']
-    if tool == 'delegate' and origin != 'user':
-        raise Blocked('explicit_request_required')
-    if origin == 'workflow':
-        if not all(key in args for key in WORKFLOW_FIELDS):
-            raise Blocked('workflow_identity_required')
     for key in ('base', 'head'):
         if key in args:
             _reference(args[key])
@@ -242,4 +252,5 @@ def parse(tool: str, args: Json, host: Host) -> Assignment:
                       args.get('task_id'), args.get('plan'), tuple(args.get('write_paths', [])),
                       tuple(args.get('include_existing', [])))
     validate_implementation(job)
+    validate_origin(job, host)
     return job
