@@ -13,6 +13,7 @@ from .acp import AskPermission, PersonalProvider, doctor_version
 from .contracts import (Assignment, Blocked, Host, Json, Outcome, REVIEW_KINDS,
                         validate_implementation, validate_origin)
 from .isolation import ConfinementCheck, LaunchAuthorization
+from .plans import Plans, PlanTerms, target
 from .provider import (MODEL, PERSONAL_VERSION, PROVIDER, RUNTIME_GUIDANCE,
                        ProviderNotReady, ProviderStatus, blockers,
                        consent_destination, personal_destination, readiness, require_ready)
@@ -85,6 +86,7 @@ class Service:
     def __init__(self, store: Store, provider=None):
         self.store = store
         self.ledger = Ledger(store)
+        self.plans = Plans(store)
         self.read_quota = read_quota
         self._quota_refresh_lock = Lock()
         self._quota_cache_lock = Lock()
@@ -111,6 +113,35 @@ class Service:
         if isinstance(challenge, Grant):
             return challenge
         return self._enroll(host, repo, challenge, ask, cancel)
+
+    def authorize_plan(self, host: Host, terms: PlanTerms, request_id: str, worktree_id: str | None,
+                       ask: Ask, cancel: Event) -> dict:
+        if host.local_only or host.role not in (None, 'main'):
+            raise Blocked('restricted_controller')
+        repo = resolve(host.primary, worktree_id)
+        self._check_vault(repo)
+        checkout = target(repo, terms)
+        primary = resolve(host.primary, None)
+        if primary.key != repo.key:
+            raise Blocked('ambiguous_workspace')
+        local_terms = replace(terms, document=None)
+        workspace = target(primary, local_terms)
+        dest = require_ready(self.inspect())
+        challenge = self.plans.begin(repo, dest, terms, checkout, str(host.primary), request_id)
+        if isinstance(challenge, dict):
+            return challenge
+
+        def verify():
+            return (require_ready(self.inspect()) == dest
+                    and resolve(host.primary, None) == primary and target(primary, local_terms) == workspace
+                    and resolve(host.primary, worktree_id) == repo and target(repo, terms) == checkout)
+
+        try:
+            answer = 'cancel' if cancel.is_set() else ask(challenge)
+            return self.plans.decide(challenge, answer, cancel, verify)
+        except BaseException:
+            self.plans.decide(challenge, 'cancel', cancel, verify)
+            raise
 
     def _enroll(self, host, repo, challenge, ask, cancel):
         answer = 'cancel'

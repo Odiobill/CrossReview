@@ -17,6 +17,7 @@ _READ = ("review", "investigation")
 _EDIT = ("implementation",)
 _EDIT_PREFIX = "implementation-v1/"
 _POLICY = "balanced-v1"
+CONSENT_TIMEOUT = 90
 
 
 @dataclass(frozen=True)
@@ -209,7 +210,10 @@ class Store:
 
     def edit_status(self, repo: str, dest: Destination) -> Grant:
         with self.transaction() as con:
-            return self._edit_status(con, self._status(con, repo, dest))
+            return self.edit_in_transaction(con, repo, dest)
+
+    def edit_in_transaction(self, con, repo, dest):
+        return self._edit_status(con, self._status(con, repo, dest))
 
     @classmethod
     def _policy_key(cls, read):
@@ -299,7 +303,7 @@ class Store:
         con.execute("INSERT OR REPLACE INTO vault_reservation VALUES (1, ?)", (key,))
 
     @staticmethod
-    def _restore(con, repo, token):
+    def restore_in_transaction(con, repo, token):
         # Restore every scope of the pending form. Missing and disabled are implicit.
         con.execute("UPDATE decisions SET decision='declined', token=NULL, assignment=NULL, previous=NULL "
                     "WHERE repo=? AND token=? AND previous='declined'", (repo, token))
@@ -361,7 +365,7 @@ class Store:
                     "SELECT token FROM decisions WHERE repo=? AND provider=? AND account=? AND model=?", key
                 ).fetchone()
                 if pending:
-                    self._restore(con, repo, pending[0])
+                    self.restore_in_transaction(con, repo, pending[0])
         challenge = Challenge(repo, dest, assignment, read.generation, "", scopes=scopes, legacy_restriction=legacy,
                               upgrade=upgrade, retain_editing=upgrade and edit.decision == "enabled",
                               edit_generation=edit.edit_generation if implementation or upgrade else None)
@@ -379,7 +383,9 @@ class Store:
         with self.transaction(exclusive=cancel is not None and answer != "cancel") as con:
             return self.decide_in_transaction(con, challenge, answer, cancel)
 
-    def decide_in_transaction(self, con, challenge, answer, cancel=None):
+    def decide_in_transaction(self, con, challenge, answer, cancel=None, *, for_plan=False):
+        if challenge.assignment.startswith('plan/') != for_plan:
+            raise Blocked("plan_decision_required")
         if answer not in ("accept", "decline", "cancel"):
             raise Blocked("invalid_consent_answer")
         repo, dest, token = challenge.repo, challenge.dest, challenge.token
@@ -411,7 +417,7 @@ class Store:
                 or (challenge.upgrade and (read.decision != "enabled"
                     or challenge.retain_editing != (edit.decision == "enabled")))
                 or challenge.legacy_restriction != self._legacy_restriction(con, repo, dest, challenge.assignment)):
-            self._restore(con, repo, token)
+            self.restore_in_transaction(con, repo, token)
             return stale
         if cancel is not None and cancel.is_set():
             answer = "cancel"
@@ -419,7 +425,7 @@ class Store:
             con.execute("UPDATE decisions SET decision='enabled', token=NULL, assignment=NULL, previous=NULL "
                         "WHERE repo=? AND token=?", (repo, token))
         else:
-            self._restore(con, repo, token)
+            self.restore_in_transaction(con, repo, token)
             # A combined refusal applies to editing only, preserving the read decision.
             if answer == "decline":
                 con.execute("INSERT OR REPLACE INTO decisions VALUES (?, ?, ?, ?, 'declined', NULL, NULL, NULL)",
@@ -442,7 +448,7 @@ class Store:
                                   "AND (provider LIKE ? OR token LIKE ?) AND decision='awaiting'",
                                   (*pattern, f"{_POLICY}/edit/%")).fetchall()
             for (token,) in pending:
-                self._restore(con, repo, token)
+                self.restore_in_transaction(con, repo, token)
             con.execute("DELETE FROM decisions WHERE repo=? AND provider LIKE ?", pattern)
             con.execute("DELETE FROM cancelled WHERE repo=? AND provider LIKE ?", pattern)
 

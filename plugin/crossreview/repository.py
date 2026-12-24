@@ -62,6 +62,9 @@ def git(root: Path, *args: str, inventory_limit: int | None = None) -> bytes:
         'GIT_TERMINAL_PROMPT': '0',
         'GIT_LITERAL_PATHSPECS': '1',
     }
+    if args and args[0] == 'merge-base':
+        # A local graft can fabricate a parent even with replacement refs disabled.
+        env['GIT_GRAFT_FILE'] = '/dev/null'
     if args and args[0] in ('diff', 'show', 'log', 'diff-tree', 'diff-index', 'diff-files'):
         args = (args[0], '--no-ext-diff', '--no-textconv', *args[1:])
     command = ['git', '-C', str(root), '-c', 'core.hooksPath=/dev/null',
@@ -92,6 +95,25 @@ def git(root: Path, *args: str, inventory_limit: int | None = None) -> bytes:
                 raise Blocked('incomplete_inventory')
             return data
     except (OSError, subprocess.CalledProcessError) as exc:
+        if (args == ('symbolic-ref', '-q', '--no-recurse', 'HEAD')
+                and isinstance(exc, subprocess.CalledProcessError) and exc.returncode == 1):
+            return b''  # Only this exit status identifies a detached HEAD.
+        raise Blocked('repository-unavailable') from exc
+
+
+def checkout_identity(repo: Repo) -> tuple[os.stat_result, os.stat_result, str | None]:
+    """Identify both directories and the exact local ref, including linked worktrees."""
+    try:
+        root = repo.root.stat()
+        admin = _git_path(repo.root, '--git-dir').stat()
+        raw = git(repo.root, 'symbolic-ref', '-q', '--no-recurse', 'HEAD')
+        ref = raw.decode('utf-8').removesuffix('\n') if raw else None
+        if ref is not None and not ref.startswith('refs/heads/'):
+            raise Blocked('unsupported_plan_ref')
+        if _identity(repo.root) != repo:
+            raise Blocked('ambiguous-worktree')
+        return root, admin, ref
+    except (OSError, RuntimeError, ValueError) as exc:
         raise Blocked('repository-unavailable') from exc
 
 

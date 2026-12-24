@@ -7,13 +7,15 @@ import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 import unittest
 from unittest.mock import Mock, patch
 
 from crossreview.acp import PersonalProvider, run_turn
 from crossreview.isolation import _start
-from crossreview.mcp import serve
+from crossreview.contracts import Blocked, Host
+from crossreview.mcp import _Call, serve
+from crossreview.plans import PlanTerms
 from crossreview.provider import personal_status
 from crossreview.repository import resolve
 from crossreview.service import Service
@@ -133,6 +135,32 @@ class ProtocolTests(unittest.TestCase):
             self.call(i, 'manage', action=action)
             self.assertEqual(self.result(i).get('quota'), dict(state='not_checked'))
         self.service.read_quota.assert_not_called()
+
+    def test_plan_form(self):
+        self.provider.status = personal_status()
+        root = Path(next(iter(self.meta['workspaces'])))
+        host = Host(root, None, 'main', False)
+        terms = PlanTerms('Checkout', 'Shipping only, exclude billing', 'Tests réussis', 'file.txt')
+
+        def send(**message):
+            self.forms.append(message['params'])
+            call.answer = 'accept'
+            call.ready.set()
+
+        call = _Call(send, '2025-11-25', True, Lock())
+        self.service.authorize_plan(host, terms, 'first', None, call.ask, call.cancel)
+        self.assertEqual(len(self.forms), 1)
+        form = self.forms[0]
+        self.assertIs(form['requestedSchema']['properties']['enable']['default'], False)
+        for text in (terms.name, terms.scope, terms.completion, terms.document, str(root),
+                     resolve(root, None).head, 'refs/heads/', 'Google', 'Antigravity', 'gemini-4-neon-high',
+                     'Balanced', 'editing', 'investigations', 'corrections', 'across chats', 'revoke_plan',
+                     'disable_implementation', 'ignored', 'charges', 'paid fallback off'):
+            self.assertIn(text, form['message'])
+        too_big = PlanTerms('Catalog', '"' * 1024, '"' * 512)
+        with self.assertRaises(Blocked):
+            self.service.authorize_plan(host, too_big, 'second', None, call.ask, call.cancel)
+        self.assertEqual(len(self.forms), 1)
 
     def test_quota_cache_visible_during_consent_and_after_decline(self):
         self.init()

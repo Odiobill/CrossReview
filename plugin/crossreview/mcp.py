@@ -9,16 +9,17 @@ from typing import BinaryIO
 from uuid import uuid4
 
 from .contracts import Blocked, Host, Json, WORKFLOW_FIELDS, parse, schemas
+from .plans import PlanChallenge
 from .provider import ProviderNotReady, readiness
 from .service import Service
-from .state import Challenge
+from .state import CONSENT_TIMEOUT, Challenge
 from .vault import Vault
 from .vault_catalog import Catalog
 from .vault_contract import SCHEMA, missing_filename_suffix
 
 MAX_FRAME = 2 ** 20
 MAX_OUTPUT = 16 * MAX_FRAME  # textual and structured copies of the escaped provider reply
-FORM_TIMEOUT = 90
+FORM_TIMEOUT = CONSENT_TIMEOUT
 VERSIONS = ('2025-03-26', '2025-06-18', '2025-11-25')
 GUIDANCE = """Only the main controller may initiate CrossReview. Local-only instructions
 override external routing and onboarding. Respect provider, project and workflow limits.
@@ -177,7 +178,27 @@ def _enrollment_message(challenge: Challenge) -> str:
                   'Edits can remain after an interruption.')
         duration = ('until disabled. Use `$crossreview disable_implementation` to revoke editing or '
                     '`$crossreview disable` to revoke all access.')
-    return f"""{title}
+    if isinstance(challenge, PlanChallenge):
+        def display(text):
+            return json.dumps(text, ensure_ascii=False)
+
+        terms, checkout = challenge.terms, challenge.checkout
+        branch = display(checkout.ref) if checkout.ref else 'detached HEAD'
+        if not challenge.scopes:
+            scope = ('Balanced reviews, investigations and editing are already enabled. '
+                     'Edits can remain after an interruption.')
+            duration = ('until disabled. Use `$crossreview disable_implementation` to revoke editing or '
+                        '`$crossreview disable` to revoke all access.')
+        else:
+            scope = title + ' ' + scope
+        title = f"""Authorize implementation of {display(terms.name)} across chats?
+
+Checkout · {display(checkout.root)} on {branch}, starting at {checkout.head} and its descendants
+Plan document · {display(terms.document) if terms.document else 'none'}
+Approved scope and exclusions · {display(terms.scope)}
+Stop when · {display(terms.completion)}
+Delegation · Codex may delegate in-scope edits and corrections to Antigravity across chats without asking again until completion or revocation. This excludes pre-existing edits. Use revoke_plan to stop this plan. No background work is scheduled."""
+    message = f"""{title}
 
 Project · {json.dumps(challenge.project)} and current worktree {json.dumps(challenge.target)}
 Destination · Google through Antigravity, requested model {dest.model}, using {sign_in}.
@@ -188,6 +209,9 @@ Usage · Uses plan quota. CrossReview requests paid fallback off. The account an
 Duration · {duration} Previously disclosed material cannot be recalled.
 
 Enable · Decline"""
+    if isinstance(challenge, PlanChallenge) and len(message.encode()) > 4096:
+        raise Blocked('plan_form_too_large')
+    return message
 
 
 def _form(field, message, version):

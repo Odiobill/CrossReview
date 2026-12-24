@@ -1,4 +1,4 @@
-"""Screen only the material included in the assignment prompt."""
+"""Screen assignment disclosures and human-facing local metadata."""
 
 from dataclasses import dataclass, field
 import hashlib
@@ -76,6 +76,14 @@ def _path(name: str) -> str | None:
     } or part.endswith(('.pem', '.key', '.p12', '.pfx', '.log')) for part in parts):
         return 'sensitive_path'
     return None
+
+
+def screen_metadata(value: str, limit: int, *, path: bool = False) -> None:
+    if not isinstance(value, str) or not value.strip() or not value.isprintable():
+        raise Blocked('invalid_metadata')
+    _text(value.encode('utf-8'), limit)
+    if path and _path(value):
+        raise Blocked('sensitive_path')
 
 
 def _required(mapping: Mapping[str, bytes]) -> dict[str, str]:
