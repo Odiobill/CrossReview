@@ -228,6 +228,22 @@ class PlanConsentTests(unittest.TestCase):
         self.assertNotIn('plan_id', self.authorize(self.fail))
         self.assertIn('plan_id', self.authorize(Decisions('accept'), 'again'))
 
+    def test_first_status_after_plan_form_expiry_restores_both_grants(self):
+        other = Service(Store(self.store.path), self.provider)
+        for action in ('status', 'doctor'):
+            with self.subTest(action=action), patch('crossreview.plans.time', return_value=100) as clock:
+                def delayed_answer(form):
+                    pending = other.manage(self.host, action, self.fail)
+                    self.assertEqual(pending['profile']['state'], 'awaiting')
+                    clock.return_value = 200
+                    result = other.manage(self.host, action, self.fail)
+                    self.assertEqual((result['grant'], result['implementation_grant'], result['profile']['state']),
+                                     ('missing', 'missing', 'missing'))
+                    return 'accept'
+
+                self.assertEqual(self.authorize(delayed_answer, action)['state'], 'stale')
+                self.assertEqual(self.store.decisions(self.repo.key, self.dest), ('missing', 'missing'))
+
     def test_expiry_and_cancellation_during_finalization(self):
         with patch('crossreview.plans.time', return_value=100) as clock:
             def expired(form):

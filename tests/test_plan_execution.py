@@ -79,6 +79,51 @@ class PlanExecution(unittest.TestCase):
         self.service.manage(self.host, 'enable_implementation', Decisions('accept'))
         refused(plan_id)
 
+    def test_unborn_branch_allows_discovery_and_revocation_only(self):
+        root = self.repo.root
+        run(root, 'branch', '-m', 'shipping')
+        plan_id = self.authorize()
+        fields = dict(plan_id=plan_id)
+        run(root, 'switch', '--orphan', 'pages')
+        for action in ('enable', 'enable_implementation'):
+            with self.subTest(action=action), self.assertRaisesRegex(Blocked, 'repository-unavailable'):
+                self.service.manage(self.host, action, self.fail)
+        with self.assertRaisesRegex(Blocked, 'repository-unavailable'):
+            self.authorize('New')
+        with self.assertRaisesRegex(Blocked, 'repository-unavailable'):
+            self.service.manage_plan(self.host, 'complete_plan', fields, self.fail, self.cancel)
+        self.assertIn('repository-unavailable', self.execute(plan_id).limitations)
+        with self.subTest(action='status'):
+            status = self.service.manage(self.host, 'status', self.fail)
+            self.assertEqual(status['registered'][self.repo.worktree_id], str(root))
+            summary, = status['active_plans']
+            self.assertEqual((summary['plan_id'], summary['applicable']), (plan_id, False))
+        with self.subTest(action='plan_status'):
+            detail = self.service.manage_plan(self.host, 'plan_status', fields, self.fail, self.cancel)
+            self.assertEqual((detail['state'], detail['applicable']), ('active', False))
+        closed = self.service.manage_plan(self.host, 'revoke_plan', fields, self.fail, self.cancel)
+        self.assertEqual(closed['state'], 'revoked')
+        run(root, 'switch', 'shipping')
+        self.restart()
+        self.assertIn('plan_inactive', self.execute(plan_id).limitations)
+        self.assertEqual(self.provider.launches, 0)
+
+    def test_disable_from_unborn_linked_checkout_invalidates_original_plan(self):
+        linked = link(self.repo.root, self.home / 'linked')
+        host = replace(self.host, primary=linked)
+        run(linked, 'switch', '--orphan', 'pages')
+        for action, review in (('disable_implementation', 'enabled'), ('disable', 'disabled')):
+            with self.subTest(action=action):
+                plan_id = self.authorize(action)
+                self.service.manage(host, action, self.fail)
+                self.restart()
+                status = self.service.manage(self.host, 'status', self.fail)
+                self.assertEqual((status['grant'], status['implementation_grant']), (review, 'disabled'))
+                self.assertEqual(status['active_plans'], [])
+                self.service.manage(self.host, 'enable_implementation', Decisions('accept'))
+                self.assertIn('plan_inactive', self.execute(plan_id).limitations)
+                self.assertEqual(self.provider.launches, 0)
+
     def test_redirected_branch_blocks_plan_grant_and_reuse(self):
         root = self.repo.root
         run(root, 'branch', '-m', 'shipping')

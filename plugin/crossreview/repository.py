@@ -20,7 +20,7 @@ class Repo:
     common: Path
     key: str
     worktree_id: str
-    head: str
+    head: str | None
 
 
 def _inventory_output(proc, limit):
@@ -144,12 +144,13 @@ def git_identity(primary: Path) -> tuple[Path, str]:
         raise Blocked('repository-unavailable') from exc
 
 
-def _identity(primary: Path) -> Repo:
+def _identity(primary: Path, *, require_head: bool = True) -> Repo:
     try:
         root = _git_path(primary, '--show-toplevel')
         common, key = _common_identity(root)
         directory = _git_path(root, '--git-dir')
-        head = git(root, 'rev-parse', '--verify', 'HEAD^{commit}').decode('ascii').strip()
+        head = (git(root, 'rev-parse', '--verify', 'HEAD^{commit}').decode('ascii').strip()
+                if require_head else None)
         return Repo(root, common, key,
                     _digest(root, directory), head)
     except (OSError, RuntimeError, ValueError) as exc:
@@ -171,7 +172,7 @@ def _registered(repo: Repo) -> dict[str, Path]:
         if path == repo.common and _git_path(repo.root, '--git-dir') == repo.common:
             path = repo.root
         try:
-            member = _identity(path)
+            member = _identity(path, require_head=False)
         except Blocked:
             continue
         if member.root != path or member.key != repo.key:
@@ -185,18 +186,19 @@ def _registered(repo: Repo) -> dict[str, Path]:
 
 
 def registered(primary: Path) -> dict[str, Path]:
-    return _registered(_identity(primary))
+    return _registered(_identity(primary, require_head=False))
 
 
-def resolve(primary: Path, worktree_id: str | None) -> Repo:
-    repo = _identity(primary)
+def resolve(primary: Path, worktree_id: str | None, *, require_head: bool = True) -> Repo:
+    """Only passive discovery and withdrawal can use a registered checkout without a commit."""
+    repo = _identity(primary, require_head=require_head)
     members = _registered(repo)
     selected = repo.worktree_id if worktree_id is None else worktree_id
     if selected not in members:
         raise Blocked('unregistered-worktree')
-    target = _identity(members[selected])
+    target = _identity(members[selected], require_head=require_head)
     if (target.key != repo.key or target.worktree_id != selected or
-            target.root != members[selected] or _identity(primary) != repo or
+            target.root != members[selected] or _identity(primary, require_head=require_head) != repo or
             _registered(target) != members):
         raise Blocked('ambiguous-worktree')
     return target

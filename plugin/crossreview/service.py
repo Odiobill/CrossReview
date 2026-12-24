@@ -230,7 +230,7 @@ class Service:
         if action == 'authorize_plan':
             terms = PlanTerms(fields['name'], fields['scope'], fields['completion'], fields.get('document'))
             return self.authorize_plan(host, terms, fields['request_id'], fields.get('worktree_id'), ask, cancel)
-        repo = resolve(host.primary, None)
+        repo = resolve(host.primary, None, require_head=action not in ('plan_status', 'revoke_plan'))
         if action == 'plan_status':
             return self.ledger.plan_status(repo, fields.get('plan_id'), fields.get('cursor'))
         return self.ledger.close_plan(repo, fields['plan_id'], action, cancelled=cancel.is_set)
@@ -241,13 +241,15 @@ class Service:
             raise Blocked('invalid_arguments')
         if action not in ('status', 'enable', 'disable', 'doctor', 'enable_implementation', 'disable_implementation'):
             raise Blocked('invalid_action')
-        repo = resolve(host.primary, None)
+        withdrawal = action in ('disable', 'disable_implementation')
+        passive = action == 'status' and not refresh_quota
+        repo = resolve(host.primary, None, require_head=not (withdrawal or passive))
         enabling = action in ('enable', 'enable_implementation')
         if enabling:
             self._check_vault(repo)
             if host.local_only or host.role not in (None, 'main'):
                 raise Blocked('restricted_controller')
-        if action in ('disable', 'disable_implementation'):
+        if withdrawal:
             disable = self.store.disable if action == 'disable' else self.store.disable_implementation
             disable(repo.key)
             status = ProviderStatus(PROVIDER, None, None, None, None, ('offline_disable',),
@@ -258,15 +260,11 @@ class Service:
             authorize = self._authorize_edit if action == 'enable_implementation' else self._authorize
             authorize(host, repo, require_ready(status), 'manual', ask, cancel or Event(), True)
         dest = consent_destination(status) if status.personal or status.account_key else None
-        with self.store.transaction() as con:
-            decision, edit = self.store.decisions_in_transaction(con, repo.key, dest)
-            profile = self.store.profile_in_transaction(con, repo.key, dest or personal_destination())
         recent = self.ledger.recent(repo.key)
         result = dict(repository=str(repo.common), worktree=str(repo.root), worktree_id=repo.worktree_id,
                       registered={key: str(path) for key, path in registered(host.primary).items()},
                       account=None if status.personal else status.account_key,
-                      destination=PROVIDER, model=MODEL, grant=decision, implementation_grant=edit,
-                      reasons=blockers(status), recent=[], profile=profile)
+                      destination=PROVIDER, model=MODEL, reasons=blockers(status), recent=[])
         for index, receipt in enumerate(recent):
             if index >= 10 and receipt.route is not None:
                 continue
@@ -305,6 +303,11 @@ class Service:
             result.update(mode='personal', session_model=None if status.personal else status.model,
                           readiness=readiness(result['reasons'], result.get('version_check')))
             result['quota'] = self._quota(host, repo, refresh_quota, ask_quota, cancel or Event())
+        # Inspecting active plans restores repository grants held by expired plan forms.
+        with self.store.transaction() as con:
+            decision, edit = self.store.decisions_in_transaction(con, repo.key, dest)
+            profile = self.store.profile_in_transaction(con, repo.key, dest or personal_destination())
+        result.update(grant=decision, implementation_grant=edit, profile=profile)
         return result
 
     def execute(self, host: Host, job: Assignment, ask: Ask, cancel: Event, *,
