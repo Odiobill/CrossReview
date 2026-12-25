@@ -6,7 +6,9 @@ export type ReviewResult =
 const quotaWarning = "⚠ RESOURCE_EXHAUSTED (code 429): Individual quota reached.";
 
 export function withMarker(prompt: string, marker: string): string {
-  return prompt + "\n\nTransport instruction: After the complete report, including a negative verdict, " +
+  return prompt + "\n\nTransport instruction: You are the assigned reviewer. " +
+    "Perform the review yourself. Do not delegate or spawn another reviewer. " +
+    "After the complete report, including a negative verdict, " +
     "print the following marker exactly once on its own final line.\n" + marker;
 }
 

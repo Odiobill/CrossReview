@@ -13,6 +13,15 @@ test("the transport instruction follows the original brief and names the marker 
   assert.ok(prompt.endsWith("\n" + m));
 });
 
+test("the transport suffix assigns review directly and prohibits further delegation", () => {
+  const brief = "  Review the diff.\n";
+  const prompt = withMarker(brief, m);
+  assert.ok(prompt.startsWith(brief));
+  const suffix = prompt.slice(brief.length);
+  assert.match(suffix, /you are the assigned reviewer/iu);
+  assert.match(suffix, /perform the review yourself.*do not delegate/iu);
+});
+
 test("a negative verdict is a completed review", () => {
   assert.deepEqual(classify("Needs fixes\n" + m + "\n", "end_turn", m),
     {status: "ok", reviewer: "antigravity", review: "Needs fixes"});

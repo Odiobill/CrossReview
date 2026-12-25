@@ -29,7 +29,7 @@ test("local marketplace resolves the bundled server and preapproves only review"
   assert.ok(statSync(resolve(root, server.cwd, server.args[0])).isFile());
 });
 
-test("synchronous startup from another directory supplies independent review boundaries", () => {
+function startupRule(): string {
   const { hooks } = json(resolve(root, "hooks/hooks.json"));
   const command = 'node "$PLUGIN_ROOT/hooks/route.mjs"';
   assert.deepEqual(hooks, { SessionStart: [{ hooks: [{ type: "command", command }] }] });
@@ -38,7 +38,17 @@ test("synchronous startup from another directory supplies independent review bou
     encoding: "utf8", timeout: 5000,
   }));
   assert.equal(output.hookSpecificOutput.hookEventName, "SessionStart");
-  const rule = output.hookSpecificOutput.additionalContext;
+  return output.hookSpecificOutput.additionalContext;
+}
+
+test("routing excludes controller instructions that could trigger a second dispatch", () => {
+  const rule = startupRule();
+  assert.match(rule, /reviewer-facing brief unchanged/iu);
+  assert.match(rule, /exclude.*orchestration.*dispatch instructions/iu);
+});
+
+test("synchronous startup from another directory supplies independent review boundaries", () => {
+  const rule = startupRule();
   assert.match(rule, /first line.*final answer.*without formatting or paraphrase/iu);
   assert.ok(rule.includes("Reviewed by Antigravity."));
   assert.ok(rule.includes("Antigravity quota exhausted, reviewed natively by Codex."));
