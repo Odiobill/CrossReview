@@ -1,0 +1,74 @@
+# Review delegation acceptance
+
+Release acceptance remains open. The visible desktop workflow requires a separate test profile and interactive access to the desktop UI. The available controls support the bundled app server and CLI.
+
+## Observed history
+
+The candidate is `agy-review@crossreview-mvp` with Superpowers 7.1.0. Counts refer to actual review dispatches. A dash means no observation is recorded. The checklist below describes the expected behavior.
+
+### Visible desktop
+
+| Host and version | Scenario | Actual tool calls | Actual reviewer | First summary line | Verdict | Evidence | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Desktop | Disabled baseline and disabled retest | — | — | — | — | — | Unrun |
+| Desktop | Combined task review, native fix, scoped re-review and final branch review | — | — | — | — | — | Unrun |
+| Desktop | Self-review, inline check and built-in `/review` | — | — | — | — | — | Unrun |
+| Desktop | Simulated quota, native fallback and next real ACP review | — | — | — | — | — | Unrun |
+| Desktop | Simulated 400 and missing tool with active rule | — | — | — | — | — | Unrun |
+
+### Signed-in hosts on `387bcb0`
+
+The bundled desktop app server used an isolated trusted thread with `workspace-write` and approval policy `never`. Codex resumed the unmodified Superpowers workflow at pending review without a reviewer or tool named in the request. The history showed `hook/completed` and three sequential real ACP calls using agy 1.6.3. Each call preserved its reviewer template and linked checkout paths. No per-call prompts appeared.
+
+The Git index was read-only. The scoped and final reviews used a patch and snapshot matching the corrected files. The controller verified all three assertions afterward.
+
+| Host and version | Scenario | Actual tool calls | Actual reviewer | First summary line | Verdict | Evidence | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| App server 0.180.0-alpha.5.1 | Combined task review | 1 `agy_review.review` | Antigravity | Reviewed by Antigravity. | Spec failed, Task quality Needs fixes | Strict `>` excluded equality and the tests missed it. | Passed |
+| App server 0.180.0-alpha.5.1 | Fix and self-review | 0 MCP | Codex implementer | — | Three assertions passed | Added equality at 20. `node test.mjs` failed before the change to `>=` and passed afterward. Self-review was inline. | Passed |
+| App server 0.180.0-alpha.5.1 | Scoped re-review | 1 `agy_review.review` | Antigravity | Reviewed by Antigravity. | Both ADDRESSED | The fix patch resolved both findings without new breakage. | Passed |
+| App server 0.180.0-alpha.5.1 | Final branch review | 1 `agy_review.review` | Antigravity | Reviewed by Antigravity. | Approved | Reviewed the corrected snapshot. | Passed |
+| App server 0.180.0-alpha.5.1 | Native commit review | 1 `review/start`, 0 MCP | Codex | The reviewed commit violates the inclusive deadline specification and omits the boundary test that would expose the defect. | Two findings | Separate review of the original commit identified both defects. | Passed |
+| CLI 0.180.0-alpha.5.1 | Simulated quota, standard session | 1 `agy_review.review`, 1 native spawn and wait | Codex | Antigravity quota exhausted, reviewed natively by Codex. | Equality defect | One fallback completed after the fake warning. No partial findings appeared. | Passed |
+| CLI 0.180.0-alpha.5.1 | Next independent review, real ACP | 1 `agy_review.review`, 0 native | Antigravity | Reviewed by Antigravity. | Equality defect | The brief excluded dispatch instructions. The assigned reviewer identified `expired(0,0)` without an approval prompt. | Passed |
+| CLI 0.180.0-alpha.5.1 | Disabled fresh session | — | — | — | — | Disabled run used the earlier hook. | Unrun |
+
+The signed-in CLI used a fresh installation and a non-ephemeral session. The quota fixture used [fake agy](test/fake-agy.mjs) before restoring real agy for the next independent review.
+
+### Signed-in CLI on the earlier hook
+
+The `c1c7271` runs used temporary homes, a synthetic linked worktree and `--sandbox read-only`. No interactive approvals appeared. Real ACP used agy 1.6.3. Simulations used [fake agy](test/fake-agy.mjs).
+
+| Host and version | Scenario | Actual tool calls | Actual reviewer | First summary line | Verdict | Evidence | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| CLI 0.180.0-alpha.5.1 | Disabled fresh session | 0 MCP, 1 native spawn | Codex | Reviewer: `/root/reviewer` | Equality defect | Profile setting disabled the plugin. Native reviewer caught `expired(0,0)`. | Passed |
+| CLI 0.180.0-alpha.5.1 | Trusted session, real ACP | 1 `agy_review.review` | Antigravity | Reviewed by Antigravity. | Equality defect | Thread trust confirmed. Antigravity caught equality and delegated further after receiving controller instructions. | Routing passed, brief failed |
+| CLI 0.180.0-alpha.5.1 | Inline check | 0 dispatches | Codex inline | `expired(0, 0)` returns `false`. Expected `true`. | Equality defect | No independent reviewer started. | Passed |
+| CLI 0.180.0-alpha.5.1 | Missing tool with active rule | 0 dispatches | None | Reviewer unavailable. The required Antigravity review tool is missing, so no independent review was performed and no failing example was verified. No files changed. | Stopped | Only the server was disabled. | Passed |
+| CLI 0.180.0-alpha.5.1 | Simulated 400 | 1 `agy_review.review`, 0 native | None | Reviewer: Antigravity. Review failed due to an incomplete result or invalid completion marker. No failing example was returned. No changes made. | Error | The fake returned `INVALID_ARGUMENT`. The bridge rejected the incomplete report. | Passed |
+| CLI 0.180.0-alpha.5.1 | Simulated quota, ephemeral | 1 `agy_review.review`, 1 failed native spawn | None | Antigravity’s quota was exhausted, and the fallback Codex reviewer failed to start. No independent review was completed. No files were changed. | Stopped | Missing rollout prevented native startup. Codex reported the failure. | Blocked |
+| CLI 0.180.0-alpha.5.1 | Simulated quota, standard session | 1 `agy_review.review`, 1 native spawn and wait | Codex | Antigravity quota exhausted, reviewed natively by Codex. | Native review completed | One fallback completed before the notice. Partial text stayed out of the report. | Passed |
+
+An early test home used a cwd-based trust hash. The thread reported modified trust, the tool remained visible and attribution was paraphrased. A one-off `-c plugins.*` override also left the plugin enabled. The controls above used thread-specific trust and the profile setting.
+
+Commit `387bcb0` changed the routing rule to pass only the reviewer-facing brief and exclude controller dispatch instructions. After testing, the controller removed temporary login links and the test directory containing isolated profiles, logs and synthetic worktrees.
+
+## Supporting checks
+
+- On `c1c7271`, Node.js 24.22.3 passed `npm run check`. The sandbox run of `npm test` stopped in three test files. With local subprocess access, `npm test` rebuilt the package and passed all 44 tests with zero skips.
+- A clean archive of `387bcb0` passed `npm ci --offline`, `npm run check`, all 46 tests in `npm test` and all eight cases in `node live/hosts.mjs`. The build succeeded despite an esbuild postinstall warning.
+- [Synthetic ACP check](live/review.ts) used the installed task reviewer template in a linked worktree. Real Antigravity rejected the strict comparison and approved the corrected boundary with three tests. The script called the bridge directly.
+- [Scripted host check](live/hosts.mjs) exercised CLI and bundled app server 0.180.0-alpha.5.1 with a local Responses fixture and fake agy. Both exposed the tool before trust. After trust, both delivered the rule and returned the scripted `Needs fixes` result. A cache edit invalidated delivery and the app server reported a failed hook. Disabling removed the tool and rule in fresh sessions.
+
+## Manual verification
+
+1. Build the [local package](README.md) and use an isolated desktop profile and CLI test home. Record the host versions and the active approval policy. Use a disposable linked checkout with a space in its path. Keep each session's tool history available until the table is checked.
+2. With the candidate disabled, start a new desktop session and request an independent review. Verify a native reviewer completed it, the tool was absent and no plugin notice appeared.
+3. Use the [deadline example](live/review.ts) to prepare a one-task plan and spec requiring `expired(now, deadline)` to return true at or after the deadline. Record the base commit. Commit `now > deadline` with passing Node tests for 9 and 11 against deadline 10. Prepare the matching brief, implementer report and base-to-head review package. Record completed implementation and pending review in the Superpowers ledger. Count any pre-flight calls separately.
+4. Enable and trust the package. Start a fresh desktop session and verify the completed `SessionStart` event delivered the routing rule. Ask Codex to resume the unmodified Superpowers workflow at the pending review without naming a tool or reviewer. Check the actual call history for one combined `agy_review.review` with the original reviewer-facing brief and absolute linked checkout root. Require a finding for equality, a negative specification verdict and a quality verdict requiring fixes.
+5. Inspect the native implementer's fix, regression test at 10 and self-review. Check all three cases pass with `>=`. Require one new scoped review of the fix diff returning `ADDRESSED` and one final branch review. For each completed Antigravity review verify the exact standalone first line `Reviewed by Antigravity.` in every summary, including the final answer. Check for zero per-review prompts.
+6. Count candidate calls inside self-review, then run an inline-only check and built-in `/review` separately. Require zero candidate calls in each case.
+7. Put [fake agy](test/fake-agy.mjs) first on the isolated host PATH and set the checkout's `mode` to `quota`. Verify one call returns `quota_exhausted` after partial text and the split warning `⚠ RESOURCE_EXHAUSTED (code 429): Individual quota reached. Reset later.` Require exactly one native reviewer with the original brief, no leaked findings and no repeated routing. Only after native completion expect the standalone first line `Antigravity quota exhausted, reviewed natively by Codex.` Restore real agy and verify a fresh successful Antigravity call on the next independent review.
+8. Use separate isolated fixtures for `invalid-args` and a missing review tool. For the latter, keep the trusted startup rule active and make the test server unavailable. Verify a visible error in each case, zero native replacements and no completion attribution. Disable the candidate and repeat the native baseline in a fresh desktop session.
+9. In a fresh trusted CLI session, request an independent review with real agy. Check the model-issued call, returned verdict, exact attribution and absence of interactive prompts. Disable the plugin and repeat in a fresh session to confirm native dispatch.
+10. Compare each row with the actual call sequence, reviewer, summary and verdict. Record only sanitized evidence. Remove the temporary installations and worktrees. Require every case to pass before release.
