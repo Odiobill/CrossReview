@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "agy_review": {
+      "command": "node",
+      "args": ["./server.mjs"],
+      "cwd": ".",
+      "tool_timeout_sec": 1860,
+      "tools": {
+        "review": { "approval_mode": "approve" }
+      }
+    }
+  }
+}
