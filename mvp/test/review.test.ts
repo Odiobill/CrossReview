@@ -1,0 +1,149 @@
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
+import { review } from "../src/review.ts";
+
+function fixture(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), "review test "));
+  const env = process.env;
+  process.env = { ...env };
+  t.after(() => {
+    process.env = env;
+    rmSync(root, { recursive: true, force: true });
+  });
+  symlinkSync(process.execPath, join(root, "node"));
+  symlinkSync(new URL("./fake-agy.mjs", import.meta.url), join(root, "agy"));
+  process.env.PATH = root;
+  process.env.AGY_REVIEW_TIMEOUT_SEC = "1";
+  const git = (...args: string[]) => execFileSync("/usr/bin/git", args, { cwd: root, env });
+  git("init", "-q");
+  git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "base", "--allow-empty");
+  return (mode: string) => {
+    const cwd = join(root, "linked " + mode);
+    git("worktree", "add", "-q", "--detach", cwd);
+    writeFileSync(join(cwd, "mode"), mode);
+    return { cwd, prompt: "  PROMPT\nreview this \n" };
+  };
+}
+
+function events({ cwd }: { cwd: string }) {
+  const file = join(cwd, "events");
+  return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line)) : [];
+}
+
+function reaped(input: { cwd: string }) {
+  const logs = events(input);
+  assert.equal(logs.filter(e => e.pid).length, 1);
+  const [{ pid, group }] = logs;
+  assert.equal(group, pid);
+  assert.throws(() => process.kill(-group, 0), { code: "ESRCH" });
+  return logs;
+}
+
+test("fresh calls preserve linked worktrees and briefs and isolate only the requested agent text", async t => {
+  const make = fixture(t);
+  const calls = [make("success"), make("delay")];
+  const prompts = await Promise.all(calls.map(async input => {
+    assert.deepEqual(await review(input), { status: "ok", reviewer: "antigravity", review: "Needs fixes" });
+    const [launch, init, session, prompt, ...extra] = reaped(input);
+    assert.deepEqual(launch.args, ["acp", "--dangerously-skip-permissions"]);
+    assert.equal(launch.cwd, input.cwd);
+    assert.deepEqual([init.method, session.method, prompt.method, ...extra], ["initialize", "session/new", "session/prompt"]);
+    assert.deepEqual(init.params, { protocolVersion: 1, clientCapabilities: {} });
+    assert.deepEqual(session.params, { cwd: input.cwd, mcpServers: [] });
+    const text = prompt.params.prompt[0].text;
+    assert.ok(text.startsWith(input.prompt + "\n\n"));
+    const marker = text.split("\n").at(-1);
+    assert.match(marker, /^AGY_REVIEW_DONE_[\da-f-]{36}$/);
+    return { marker, session: prompt.params.sessionId };
+  }));
+  assert.notEqual(prompts[0].marker, prompts[1].marker);
+  assert.notEqual(prompts[0].session, prompts[1].session);
+});
+
+test("split terminal quota after partial findings does not poison the next call", async t => {
+  const make = fixture(t);
+  const quota = make("quota"), next = make("success");
+  const result = await review(quota);
+  assert.equal(result.status, "quota_exhausted");
+  assert.doesNotMatch(JSON.stringify(result), /partial/);
+  reaped(quota);
+  assert.equal((await review(next)).status, "ok");
+  reaped(next);
+});
+
+test("invalid inputs, timeout settings and prior cancellation never launch agy", async t => {
+  const input = fixture(t)("success");
+  const plain = join(input.cwd, "plain");
+  mkdirSync(plain);
+  writeFileSync(join(plain, "mode"), "success");
+  assert.equal((await review({ ...input, cwd: plain })).status, "error");
+  assert.deepEqual(events({ cwd: plain }), []);
+  for (const change of [{ prompt: " \n" }, { cwd: "." }, { cwd: input.cwd + "/absent" }, { cwd: input.cwd + "/mode" }]) {
+    assert.equal((await review({ ...input, ...change })).status, "error");
+  }
+  assert.equal((await review(input, AbortSignal.abort())).status, "error");
+  for (const value of ["", "0", "1.5", "1e2", "1801", "abc"]) {
+    process.env.AGY_REVIEW_TIMEOUT_SEC = value;
+    assert.equal((await review(input)).status, "error");
+  }
+  assert.deepEqual(events(input), []);
+});
+
+test("missing executable returns a launch error", async t => {
+  const input = fixture(t)("success");
+  process.env.PATH = input.cwd;
+  assert.equal((await review(input)).status, "error");
+});
+
+test("malformed response, auth rejection, invalid arguments, crash and EOF fail closed", async t => {
+  const make = fixture(t);
+  await Promise.all(["invalid", "auth", "invalid-args", "crash", "eof"].map(async mode => {
+    const input = make(mode);
+    const outcome = await review(input);
+    assert.equal(outcome.status, "error", mode);
+    if (mode === "auth") assert.match(outcome.detail, /authentication/i);
+    assert.doesNotMatch(JSON.stringify(outcome), /SECRET|PROMPT|Needs fixes|timeout|timed out/i);
+    reaped(input);
+  }));
+});
+
+test("one-second deadline covers initialization, wins over late end_turn and escalates after TERM", async t => {
+  const make = fixture(t);
+  const inputs = ["hang-init", "late", "ignore", "delay"].map(make);
+  const start = Date.now();
+  const results = await Promise.all(inputs.map(input => review(input)));
+  assert.deepEqual(results.map(r => r.status), ["error", "error", "error", "ok"]);
+  assert.ok(Date.now() - start >= 2900 && Date.now() - start < 5500);
+  inputs.forEach(reaped);
+  assert.equal(events(inputs[1]).at(-1).signal, "TERM");
+  assert.equal(events(inputs[2]).at(-1).signal, "TERM");
+});
+
+test("abort during prompt terminates the child and its descendant promptly", async t => {
+  const input = fixture(t)("descendant");
+  process.env.AGY_REVIEW_TIMEOUT_SEC = "5";
+  const controller = new AbortController();
+  const pending = review(input, controller.signal);
+  for (let i = 0; i < 100 && !events(input).at(-1)?.descendant; i++) await delay(10);
+  const pid = events(input).at(-1)?.descendant;
+  controller.abort();
+  const start = Date.now();
+  assert.equal((await pending).status, "error");
+  assert.ok(pid && Date.now() - start < 1500);
+  reaped(input);
+});
+
+test("cancellation during cleanup still prevents approval", async t => {
+  const input = fixture(t)("slow-cleanup");
+  const controller = new AbortController();
+  const pending = review(input, controller.signal);
+  for (let i = 0; i < 100 && !events(input).at(-1)?.signal; i++) await delay(10);
+  controller.abort();
+  assert.equal((await pending).status, "error");
+  reaped(input);
+});

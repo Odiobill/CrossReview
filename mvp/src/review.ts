@@ -1,0 +1,125 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import { Readable, Writable } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
+import { ClientApp, ndJsonStream, PROTOCOL_VERSION, RequestError, type ClientConnection } from "@agentclientprotocol/sdk";
+import { classify, withMarker, type ReviewResult } from "./result.ts";
+
+export type ReviewInput = { prompt: string, cwd: string };
+
+function error(detail: string): ReviewResult {
+  return { status: "error", detail };
+}
+
+function signalGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
+  try {
+    process.kill(-pid, signal);
+    return true;
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === "ESRCH") return false;
+    throw cause;
+  }
+}
+
+async function cleanup(child: ChildProcessWithoutNullStreams, connection?: ClientConnection) {
+  const pid = child.pid;
+  if (pid) signalGroup(pid, "SIGTERM");
+  connection?.close();
+  child.stdin.destroy();
+  child.stdout.destroy();
+  child.stderr.destroy();
+  if (!pid) return;
+
+  // The group can outlive its leader. Wait for descendants as well as Node's exit event.
+  for (const grace of [2000, 1000]) {
+    const until = performance.now() + grace;
+    while (performance.now() < until) {
+      if (!signalGroup(pid, 0) && (child.exitCode !== null || child.signalCode !== null)) return;
+      await delay(20);
+    }
+    if (grace === 2000) signalGroup(pid, "SIGKILL");
+  }
+  throw new Error("Process group survived cleanup");
+}
+
+export async function review(input: ReviewInput, signal?: AbortSignal): Promise<ReviewResult> {
+  if (typeof input?.prompt !== "string" || !input.prompt.trim()) return error("Missing review prompt.");
+  const { cwd, prompt } = input;
+  try {
+    if (typeof cwd !== "string" || !isAbsolute(cwd) || !statSync(cwd).isDirectory()) {
+      return error("Expected an absolute review directory.");
+    }
+    const git = statSync(join(cwd, ".git"), { throwIfNoEntry: false });
+    if (!git?.isDirectory() && !git?.isFile()) return error("Expected a Git repository or linked worktree.");
+  } catch {
+    return error("Review directory is unavailable.");
+  }
+  const seconds = process.env.AGY_REVIEW_TIMEOUT_SEC ?? "1800";
+  if (!/^[1-9]\d*$/.test(seconds) || Number(seconds) > 1800) {
+    return error("AGY_REVIEW_TIMEOUT_SEC must be an integer from 1 to 1800.");
+  }
+  if (signal?.aborted) return error("Review cancelled.");
+
+  let connection: ClientConnection | undefined;
+  let child: ChildProcessWithoutNullStreams | undefined;
+  let failure: ReviewResult | undefined;
+  function fail(detail: string) {
+    failure ??= error(detail);
+    connection?.close();
+  }
+  const cancel = () => fail("Review cancelled.");
+  const timeout = setTimeout(() => fail("Review timed out."), Number(seconds) * 1000);
+  signal?.addEventListener("abort", cancel, { once: true });
+  let stage = "launch";
+  let result: ReviewResult;
+  try {
+    child = spawn("agy", ["acp", "--dangerously-skip-permissions"], { cwd, detached: true });
+    child.once("error", () => fail("Could not launch agy."));
+    child.once("exit", () => fail("Antigravity exited during review."));
+    child.stderr.resume();
+    const disconnected = () => fail("Antigravity transport failed.");
+    for (const stream of [child.stdin, child.stdout, child.stderr]) stream.on("error", disconnected);
+    child.stdout.once("end", disconnected);
+
+    let sessionId: string | undefined;
+    let previous: string | undefined;
+    let text = "";
+    const app = new ClientApp().onNotification("session/update", ({ params }) => {
+      const { update } = params;
+      if (params.sessionId !== sessionId || update.sessionUpdate !== "agent_message_chunk" ||
+          update.content.type !== "text") return;
+      if (update.messageId && previous && update.messageId !== previous && !text.endsWith("\n")) text += "\n";
+      previous = update.messageId ?? previous;
+      text += update.content.text;
+    });
+    connection = app.connect(ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>));
+    const { agent } = connection;
+    stage = "initialization";
+    const init = await agent.request("initialize", { protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} });
+    if (init.protocolVersion !== PROTOCOL_VERSION) throw new Error("Incompatible ACP version");
+    stage = "session creation";
+    ({ sessionId } = await agent.request("session/new", { cwd, mcpServers: [] }));
+    stage = "prompt";
+    const marker = "AGY_REVIEW_DONE_" + randomUUID();
+    const response = await agent.request("session/prompt", {
+      sessionId, prompt: [{ type: "text", text: withMarker(prompt, marker) }]
+    });
+    result = classify(text, response.stopReason, marker);
+  } catch (cause) {
+    result = cause instanceof RequestError && cause.code === -32000
+      ? error("Antigravity authentication required.")
+      : error(`Antigravity ${stage} failed.`);
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener("abort", cancel);
+  }
+  const outcome = failure ?? result;
+  try {
+    if (child) await cleanup(child, connection);
+    return signal?.aborted ? error("Review cancelled.") : outcome;
+  } catch {
+    return error("Antigravity process cleanup failed.");
+  }
+}
