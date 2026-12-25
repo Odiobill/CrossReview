@@ -19,7 +19,7 @@ function insideFence(report: string): boolean {
     const [, delimiter, rest] = match;
     if (!fence) {
       if (delimiter[0] !== "`" || !rest.includes("`")) fence = delimiter;
-    } else if (delimiter.startsWith(fence) && !rest.trim()) {
+    } else if (delimiter.startsWith(fence) && /^[ \t]*$/.test(rest)) {
       fence = "";
     }
   }
