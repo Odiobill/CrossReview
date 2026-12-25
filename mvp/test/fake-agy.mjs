@@ -20,7 +20,11 @@ for await (const line of createInterface({ input: process.stdin })) {
   log({ method, params });
   const result = result => send({ id, result });
   if (method === "initialize") {
-    if (mode === "hang-init") continue;
+    if (mode === "hang-init") {
+      // Bound orphan lifetime if a failing server test leaves stdin open.
+      setTimeout(() => process.exit(1), 15_000).unref();
+      continue;
+    }
     if (mode === "crash") process.exit(2);
     if (mode === "eof") {
       process.stdout.end();
@@ -52,10 +56,15 @@ for await (const line of createInterface({ input: process.stdin })) {
       chunk("fixes\n" + marker);
     }
     if (mode === "invalid") result({ nonsense: 42 });
-    else if (mode === "late") process.on("SIGTERM", () => {
-      log({ signal: "TERM" });
-      finish();
-    });
+    else if (mode === "late") {
+      // EOF can arrive before Node dispatches TERM. Keep the event loop alive.
+      const hold = setTimeout(() => process.exit(1), 5000);
+      process.once("SIGTERM", () => {
+        clearTimeout(hold);
+        log({ signal: "TERM" });
+        finish();
+      });
+    }
     else if (mode === "slow-cleanup") {
       const hold = setInterval(() => {}, 1000);
       process.on("SIGTERM", () => {

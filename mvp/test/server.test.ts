@@ -100,7 +100,6 @@ test("cancellation reaps one child and stdin closure reaps all remaining childre
     await until(() => existsSync(events) && readFileSync(events, "utf8").includes("initialize"));
     const pid: number = JSON.parse(readFileSync(events, "utf8").split("\n")[0]).pid;
     pids.push(pid);
-    t.after(() => { if (existsSync(`/proc/${pid}`)) process.kill(pid, "SIGKILL"); });
   }
   controller.abort();
   await calls[0];
