@@ -21,7 +21,7 @@ function fixture(t: TestContext) {
   process.env.AGY_REVIEW_TIMEOUT_SEC = "1";
   const git = (...args: string[]) => execFileSync("/usr/bin/git", args, { cwd: root, env });
   git("init", "-q");
-  git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "base", "--allow-empty");
+  git("-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgSign=false", "commit", "-qm", "base", "--allow-empty");
   return (mode: string) => {
     const cwd = join(root, "linked " + mode);
     git("worktree", "add", "-q", "--detach", cwd);
@@ -145,5 +145,21 @@ test("cancellation during cleanup still prevents approval", async t => {
   for (let i = 0; i < 100 && !events(input).at(-1)?.signal; i++) await delay(10);
   controller.abort();
   assert.equal((await pending).status, "error");
+  reaped(input);
+});
+
+for (const mode of ["broken-frame", "broken-update"]) {
+  test(`a ${mode} between valid chunks invalidates the marked report`, async t => {
+    const input = fixture(t)(mode);
+    const outcome = await review(input);
+    assert.equal(outcome.status, "error");
+    assert.doesNotMatch(outcome.detail, /SECRET|Needs fixes|timeout|timed out/i);
+    reaped(input);
+  });
+}
+
+test("an invalid update for another session cannot invalidate this report", async t => {
+  const input = fixture(t)("unrelated-update");
+  assert.equal((await review(input)).status, "ok");
   reaped(input);
 });

@@ -4,7 +4,7 @@ import { statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
-import { ClientApp, ndJsonStream, PROTOCOL_VERSION, RequestError, type ClientConnection } from "@agentclientprotocol/sdk";
+import { ClientApp, ndJsonStream, PROTOCOL_VERSION, RequestError, type AnyMessage, type ClientConnection } from "@agentclientprotocol/sdk";
 import { classify, withMarker, type ReviewResult } from "./result.ts";
 
 export type ReviewInput = { prompt: string, cwd: string };
@@ -86,7 +86,32 @@ export async function review(input: ReviewInput, signal?: AbortSignal): Promise<
     let sessionId: string | undefined;
     let previous: string | undefined;
     let text = "";
+    // The SDK answers malformed frames with a JSON-RPC error and continues.
+    // Its NDJSON writer emits one complete encoded frame per write.
+    const writer = Writable.toWeb(child.stdin).getWriter();
+    const stream = ndJsonStream(new WritableStream({
+      write(bytes) {
+        const frame = JSON.parse(new TextDecoder().decode(bytes));
+        if (frame.id === null && frame.error) return fail("Malformed Antigravity transport frame.");
+        return writer.write(bytes);
+      }
+    }), Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>);
+
+    // Invalid notifications can be dropped by SDK validation. Count updates
+    // before dispatch and acknowledge them only in the typed handler.
+    let pendingUpdates = 0;
+    stream.readable = stream.readable.pipeThrough(new TransformStream<AnyMessage, AnyMessage>({
+      transform(frame, controller) {
+        if ("method" in frame && frame.method === "session/update") {
+          const id = (frame.params as { sessionId?: unknown } | null)?.sessionId;
+          if (sessionId && typeof id === "string" && id !== sessionId) return;
+          pendingUpdates++;
+        }
+        controller.enqueue(frame);
+      }
+    }));
     const app = new ClientApp().onNotification("session/update", ({ params }) => {
+      pendingUpdates--;
       const { update } = params;
       if (params.sessionId !== sessionId || update.sessionUpdate !== "agent_message_chunk" ||
           update.content.type !== "text") return;
@@ -94,7 +119,7 @@ export async function review(input: ReviewInput, signal?: AbortSignal): Promise<
       previous = update.messageId ?? previous;
       text += update.content.text;
     });
-    connection = app.connect(ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>));
+    connection = app.connect(stream);
     const { agent } = connection;
     stage = "initialization";
     const init = await agent.request("initialize", { protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} });
@@ -106,7 +131,9 @@ export async function review(input: ReviewInput, signal?: AbortSignal): Promise<
     const response = await agent.request("session/prompt", {
       sessionId, prompt: [{ type: "text", text: withMarker(prompt, marker) }]
     });
-    result = classify(text, response.stopReason, marker);
+    result = pendingUpdates === 0
+      ? classify(text, response.stopReason, marker)
+      : error("Invalid Antigravity session update.");
   } catch (cause) {
     result = cause instanceof RequestError && cause.code === -32000
       ? error("Antigravity authentication required.")

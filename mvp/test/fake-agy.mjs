@@ -46,6 +46,9 @@ for await (const line of createInterface({ input: process.stdin })) {
       chunk("⚠ INVALID_ARGUMENT (code 400): SECRET");
     } else {
       chunk("Needs ");
+      if (mode === "broken-frame") console.log("{SECRET");
+      if (mode === "broken-update") chunk(42);
+      if (mode === "unrelated-update") chunk(42, "a", "other-session");
       chunk("fixes\n" + marker);
     }
     if (mode === "invalid") result({ nonsense: 42 });
