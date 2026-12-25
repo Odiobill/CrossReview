@@ -31,9 +31,9 @@ The Git index was read-only. The scoped and final reviews used a patch and snaps
 | App server 0.180.0-alpha.5.1 | Native commit review | 1 `review/start`, 0 MCP | Codex | The reviewed commit violates the inclusive deadline specification and omits the boundary test that would expose the defect. | Two findings | Separate review of the original commit identified both defects. | Passed |
 | CLI 0.180.0-alpha.5.1 | Simulated quota, standard session | 1 `agy_review.review`, 1 native spawn and wait | Codex | Antigravity quota exhausted, reviewed natively by Codex. | Equality defect | One fallback completed after the fake warning. No partial findings appeared. | Passed |
 | CLI 0.180.0-alpha.5.1 | Next independent review, real ACP | 1 `agy_review.review`, 0 native | Antigravity | Reviewed by Antigravity. | Equality defect | The brief excluded dispatch instructions. The assigned reviewer identified `expired(0,0)` without an approval prompt. | Passed |
-| CLI 0.180.0-alpha.5.1 | Disabled fresh session | — | — | — | — | Disabled run used the earlier hook. | Unrun |
+| CLI 0.180.0-alpha.5.1 | Disabled fresh session | 1 native `spawn_agent` and `wait`, 0 MCP | Codex | **Reviewer:** `/root/deadline_reviewer` (one independent agent). | Equality defect | The native reviewer caught `expired(0,0)` without edits. | Passed |
 
-The signed-in CLI used a fresh installation and a non-ephemeral session. The quota fixture used [fake agy](test/fake-agy.mjs) before restoring real agy for the next independent review.
+The signed-in CLI used a fresh installation and a non-ephemeral session. The quota fixture used [fake agy](test/fake-agy.mjs) before restoring real agy for the next independent review. For the disabled retest, a new temporary home listed only `agy_review` in `codex mcp list`. Disabling the plugin in the profile left the list empty. The fresh `--sandbox read-only` session in a synthetic Git repository completed both native calls. The controller removed the temporary home.
 
 ### Signed-in CLI on the earlier hook
 
