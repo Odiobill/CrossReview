@@ -6,7 +6,7 @@ Use this local Linux plugin when a workflow dispatches an independent reviewer. 
 
 ## Install
 
-Use Node.js 24 and npm. Sign in to Antigravity with `agy` before using the plugin. Ensure both Codex desktop and the CLI inherit a PATH containing `node` and `agy`. Check with `command -v node agy` in the launch environment. Run from `mvp/` and keep the local marketplace directory in place.
+Use Node.js 24, npm and Git. Sign in to Antigravity with `agy` before using the plugin. Ensure both Codex desktop and the CLI inherit a PATH containing `node`, `git` and `agy`. Check with `command -v node git agy` in the launch environment. Run from `mvp/` and keep the local marketplace directory in place.
 
 ```sh
 npm ci && npm run build
@@ -29,7 +29,7 @@ Only confirmed individual quota exhaustion allows one native review with the sam
 
 > Antigravity quota exhausted, reviewed natively by Codex.
 
-The next independent review tries Antigravity again. Report other errors, missing tools, rejected calls or failed native review without claiming completion. The hook guides the model, so verify dispatch and attribution in history.
+The next independent review tries Antigravity again. If a final answer covers both outcomes, give each review a separate summary starting with its own exact, unformatted notice on a line by itself. Report other errors, missing tools, rejected calls or failed native review without claiming completion. The hook guides the model, so verify dispatch and attribution in history.
 
 ## Troubleshooting and local checks
 

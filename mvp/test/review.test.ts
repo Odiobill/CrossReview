@@ -15,6 +15,7 @@ function fixture(t: TestContext) {
     process.env = env;
     rmSync(root, { recursive: true, force: true });
   });
+  symlinkSync("/usr/bin/git", join(root, "git"));
   symlinkSync(process.execPath, join(root, "node"));
   symlinkSync(new URL("./fake-agy.mjs", import.meta.url), join(root, "agy"));
   process.env.PATH = root;
@@ -94,10 +95,33 @@ test("invalid inputs, timeout settings and prior cancellation never launch agy",
   assert.deepEqual(events(input), []);
 });
 
+test("stale worktree pointers and empty Git directories never launch agy", async t => {
+  const input = fixture(t)("success");
+  const marker = join(input.cwd, ".git");
+  process.env.GIT_DIR = join(input.cwd, "..", ".git");
+  process.env.GIT_WORK_TREE = input.cwd;
+  writeFileSync(marker, "gitdir: ../.git/worktrees/missing\n");
+  assert.equal((await review(input)).status, "error");
+  assert.deepEqual(events(input), []);
+  rmSync(marker);
+  mkdirSync(marker);
+  assert.equal((await review(input)).status, "error");
+  assert.deepEqual(events(input), []);
+});
+
+test("ACP receives the supplied path even when Git resolves a symlink", async t => {
+  const input = fixture(t)("success");
+  const cwd = join(input.cwd, "..", "alias");
+  symlinkSync(input.cwd, cwd);
+  assert.equal((await review({ ...input, cwd })).status, "ok");
+  assert.equal(reaped(input)[2].params.cwd, cwd);
+});
+
 test("missing executable returns a launch error", async t => {
   const input = fixture(t)("success");
+  symlinkSync("/usr/bin/git", join(input.cwd, "git"));
   process.env.PATH = input.cwd;
-  assert.equal((await review(input)).status, "error");
+  assert.deepEqual(await review(input), { status: "error", detail: "Could not launch agy." });
 });
 
 test("malformed response, auth rejection, invalid arguments, crash and EOF fail closed", async t => {

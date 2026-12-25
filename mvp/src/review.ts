@@ -1,7 +1,8 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { statSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { realpathSync } from "node:fs";
+import { promisify } from "node:util";
+import { isAbsolute } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { ClientApp, ndJsonStream, PROTOCOL_VERSION, RequestError, type AnyMessage, type ClientConnection } from "@agentclientprotocol/sdk";
@@ -47,20 +48,30 @@ async function cleanup(child: ChildProcessWithoutNullStreams, connection?: Clien
 export async function review(input: ReviewInput, signal?: AbortSignal): Promise<ReviewResult> {
   if (typeof input?.prompt !== "string" || !input.prompt.trim()) return error("Missing review prompt.");
   const { cwd, prompt } = input;
-  try {
-    if (typeof cwd !== "string" || !isAbsolute(cwd) || !statSync(cwd).isDirectory()) {
-      return error("Expected an absolute review directory.");
-    }
-    const git = statSync(join(cwd, ".git"), { throwIfNoEntry: false });
-    if (!git?.isDirectory() && !git?.isFile()) return error("Expected a Git repository or linked worktree.");
-  } catch {
-    return error("Review directory is unavailable.");
-  }
+  if (typeof cwd !== "string" || !isAbsolute(cwd)) return error("Expected an absolute review directory.");
   const seconds = process.env.AGY_REVIEW_TIMEOUT_SEC ?? "1800";
   if (!/^[1-9]\d*$/.test(seconds) || Number(seconds) > 1800) {
     return error("AGY_REVIEW_TIMEOUT_SEC must be an integer from 1 to 1800.");
   }
   if (signal?.aborted) return error("Review cancelled.");
+
+  // Check the requested checkout independently of any repository inherited from Codex.
+  const env = { ...process.env };
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"]) {
+    delete env[key];
+  }
+  const deadline = performance.now() + Number(seconds) * 1000;
+  try {
+    const { stdout } = await promisify(execFile)("git", ["rev-parse", "--show-toplevel"], {
+      cwd, env, signal, encoding: "utf8", timeout: Math.min(5000, Number(seconds) * 1000),
+      killSignal: "SIGKILL", maxBuffer: 16384
+    });
+    if (stdout !== realpathSync.native(cwd) + "\n") return error("Expected a Git worktree root.");
+  } catch {
+    return error(signal?.aborted ? "Review cancelled." : "Could not verify Git worktree root.");
+  }
+  if (signal?.aborted) return error("Review cancelled.");
+  if (performance.now() >= deadline) return error("Review timed out.");
 
   let connection: ClientConnection | undefined;
   let child: ChildProcessWithoutNullStreams | undefined;
@@ -70,12 +81,12 @@ export async function review(input: ReviewInput, signal?: AbortSignal): Promise<
     connection?.close();
   }
   const cancel = () => fail("Review cancelled.");
-  const timeout = setTimeout(() => fail("Review timed out."), Number(seconds) * 1000);
+  const timeout = setTimeout(() => fail("Review timed out."), deadline - performance.now());
   signal?.addEventListener("abort", cancel, { once: true });
   let stage = "launch";
   let result: ReviewResult;
   try {
-    child = spawn("agy", ["acp", "--dangerously-skip-permissions"], { cwd, detached: true });
+    child = spawn("agy", ["acp", "--dangerously-skip-permissions"], { cwd, env, detached: true });
     child.once("error", () => fail("Could not launch agy."));
     child.once("exit", () => fail("Antigravity exited during review."));
     child.stderr.resume();

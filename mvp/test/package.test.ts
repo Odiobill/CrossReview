@@ -58,3 +58,11 @@ test("synchronous startup from another directory supplies independent review bou
   assert.match(rule, /quota_exhausted.*native reviewer once.*bypass/iu);
   assert.match(rule, /missing tool.*stop.*no native/iu);
 });
+
+test("mixed outcomes use separate first-line notices in the final answer", () => {
+  const rule = startupRule();
+  assert.match(rule, /mixed outcomes.*separate summary for each review.*own notice/iu);
+  assert.match(rule, /^Reviewed by Antigravity\.$/mu);
+  assert.match(rule, /^Antigravity quota exhausted, reviewed natively by Codex\.$/mu);
+  assert.doesNotMatch(rule, /begin every summary/iu);
+});

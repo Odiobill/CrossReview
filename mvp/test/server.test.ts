@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,13 +16,13 @@ async function setup(t: TestContext) {
   const bundle = join(root, "server.mjs");
   copyFileSync("market/plugin/server.mjs", bundle);
   symlinkSync(join(import.meta.dirname, "fake-agy.mjs"), join(root, "agy"));
+  symlinkSync("/usr/bin/git", join(root, "git"));
   symlinkSync(process.execPath, join(root, "node"));
   const launch = join(root, "launch");
   mkdirSync(launch);
   function worktree(name: string) {
     const cwd = join(root, name);
-    mkdirSync(cwd);
-    writeFileSync(join(cwd, ".git"), "gitdir: ../main/.git/worktrees/test");
+    execFileSync("git", ["init", "-q", cwd]);
     return cwd;
   }
   const transport = new StdioClientTransport({
@@ -47,7 +48,7 @@ test("advertises only review and rejects invalid requests before launch", async 
   const schema = tools[0].inputSchema;
   assert.deepEqual(schema.required?.sort(), ["cwd", "prompt"]);
   assert.deepEqual(Object.keys(schema.properties!).sort(), ["cwd", "prompt"]);
-  const cwd = worktree("linked checkout");
+  const cwd = worktree("main checkout");
   writeFileSync(join(cwd, "mode"), "ok");
   for (const args of [{ cwd }, { prompt }, { cwd, prompt: 1 }, { cwd, prompt: " " },
     { cwd: ".", prompt }, { cwd, prompt, model: "SECRET" }]) {
@@ -60,7 +61,7 @@ test("advertises only review and rejects invalid requests before launch", async 
 
 test("returns identical structured and text verdicts, quota and sanitized failures", async t => {
   const { client, worktree } = await setup(t);
-  const cwd = worktree("linked checkout");
+  const cwd = worktree("main checkout");
   const cases = {
     ok: { status: "ok", reviewer: "antigravity", review: "Needs fixes" },
     quota: { status: "quota_exhausted", reviewer: "antigravity",
