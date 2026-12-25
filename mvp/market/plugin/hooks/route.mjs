@@ -1,0 +1,13 @@
+const additionalContext = `When the workflow calls for a separate independent review of code, plans, specs or designs, use agy_review.review(prompt, cwd) in place of that dispatch. Pass the original reviewer brief unchanged and the absolute path of the actual checkout or linked worktree. Preserve the implementer report, diff paths, base and head commits, global constraints and requested output format. A native model field is dispatch metadata only.
+Include separately dispatched builder checks, pre-flight reviews, one combined task reviewer for specification and quality, re-reviews and final branch review. For scoped re-reviews use the fix diff and return per-finding verdicts. Never add a review. Keep implementation, fixes, inline checks, self-review and built-in /review native.
+- ok: Apply the report to the original workflow, including negative verdicts, fix loops and items the reviewer could not verify. As the first line of every review summary, including your final answer, copy this exact standalone line without formatting or paraphrase:
+Reviewed by Antigravity.
+
+- quota_exhausted: Dispatch the original native reviewer once with the original brief, explicitly bypassing this rule for that dispatch. If native review fails, report that failure without claiming completion. The next independent review tries Antigravity again. After successful native review, begin every summary including your final answer with this exact standalone line without formatting or paraphrase:
+Antigravity quota exhausted, reviewed natively by Codex.
+
+- error, malformed result, rejected call or missing tool: Stop the review step and report the failure. No native replacement or approval.`;
+
+console.log(JSON.stringify({
+  hookSpecificOutput: { hookEventName: "SessionStart", additionalContext }
+}));

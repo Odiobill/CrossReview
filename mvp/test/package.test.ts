@@ -1,0 +1,50 @@
+import assert from "node:assert/strict";
+import { execSync } from "node:child_process";
+import { readFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { resolve } from "node:path";
+import test from "node:test";
+
+const json = (file: string) => JSON.parse(readFileSync(file, "utf8"));
+const root = resolve(import.meta.dirname, "../market/plugin");
+
+test("local marketplace resolves the bundled server and preapproves only review", () => {
+  const market = json(resolve(root, "../.agents/plugins/marketplace.json"));
+  assert.equal(market.name, "crossreview-mvp");
+  assert.equal(market.plugins.length, 1);
+  const [plugin] = market.plugins;
+  assert.equal(plugin.name, "agy-review");
+  assert.deepEqual(plugin.source, { source: "local", path: "./plugin" });
+  assert.equal(plugin.policy.authentication, "ON_USE");
+  const manifest = json(resolve(root, ".codex-plugin/plugin.json"));
+  assert.equal(manifest.name, plugin.name);
+  assert.equal(manifest.version, "0.1.0");
+  assert.equal(manifest.mcpServers, "./.mcp.json");
+  assert.equal(manifest.hooks, "./hooks/hooks.json");
+  const { mcpServers } = json(resolve(root, manifest.mcpServers));
+  assert.deepEqual(Object.keys(mcpServers), ["agy_review"]);
+  const server = mcpServers.agy_review;
+  assert.equal(server.tool_timeout_sec, 1860);
+  assert.deepEqual(server.tools, { review: { approval_mode: "approve" } });
+  assert.ok(statSync(resolve(root, server.cwd, server.args[0])).isFile());
+});
+
+test("synchronous startup from another directory supplies independent review boundaries", () => {
+  const { hooks } = json(resolve(root, "hooks/hooks.json"));
+  const command = 'node "$PLUGIN_ROOT/hooks/route.mjs"';
+  assert.deepEqual(hooks, { SessionStart: [{ hooks: [{ type: "command", command }] }] });
+  const output = JSON.parse(execSync(command, {
+    cwd: tmpdir(), env: { PATH: process.env.PATH, PLUGIN_ROOT: root },
+    encoding: "utf8", timeout: 5000,
+  }));
+  assert.equal(output.hookSpecificOutput.hookEventName, "SessionStart");
+  const rule = output.hookSpecificOutput.additionalContext;
+  assert.match(rule, /first line.*final answer.*without formatting or paraphrase/iu);
+  assert.ok(rule.includes("Reviewed by Antigravity."));
+  assert.ok(rule.includes("Antigravity quota exhausted, reviewed natively by Codex."));
+  assert.match(rule, /one combined.*specification.*quality/iu);
+  assert.match(rule, /re-reviews.*fix diff/iu);
+  assert.match(rule, /inline.*self-review.*\/review.*native/iu);
+  assert.match(rule, /quota_exhausted.*native reviewer once.*bypass/iu);
+  assert.match(rule, /missing tool.*stop.*no native/iu);
+});

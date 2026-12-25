@@ -1,0 +1,7 @@
+{
+  "name": "agy-review",
+  "version": "0.1.0",
+  "description": "Route independent Codex reviews to Antigravity.",
+  "mcpServers": "./.mcp.json",
+  "hooks": "./hooks/hooks.json"
+}
