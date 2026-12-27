@@ -1,9 +1,10 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import manifest from "../market/plugin/.codex-plugin/plugin.json" with { type: "json" };
 import { review } from "./review.ts";
 
-const server = new McpServer({ name: "agy_review", version: "1.0.0" });
+const server = new McpServer({ name: "agy_review", version: manifest.version });
 server.registerTool("review", {
   description: "Send an independent review brief to Antigravity in the specified absolute Git worktree.",
   inputSchema: z.strictObject({ prompt: z.string(), cwd: z.string() })

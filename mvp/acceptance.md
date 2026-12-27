@@ -4,7 +4,13 @@ Release acceptance remains open. The visible desktop workflow requires a separat
 
 ## Observed history
 
-The candidate is `agy-review@crossreview-mvp` with Superpowers 7.1.0. Counts refer to actual review dispatches. A dash means no observation is recorded. The checklist below describes the expected behavior.
+The candidate is `agy-review@crossreview-mvp` **0.2.0** with Superpowers 7.1.0. Counts refer to actual review dispatches. A dash means no observation is recorded. The checklist below describes the expected behavior.
+
+### Candidate 0.2.0 preflight
+
+Type checking, 50 offline tests and 12 isolated host checks passed with Node 24.22.3 and Codex 0.180.0-alpha.5.1. The desktop profile was upgraded from 0.1.1. Its cached files matched the built package. The installed MCP server reported 0.2.0 and exposed only `review`. The legacy CrossReview plugin remained disabled.
+
+Before desktop restart, the package-level SessionStart check reported `untrusted`. The local agy 1.6.3 login was active. A disposable linked checkout was prepared with a pending combined task review and two passing tests. The visible desktop rows below require fresh observations after setup. Earlier signed-in results apply to the revisions indicated.
 
 ### Visible desktop
 

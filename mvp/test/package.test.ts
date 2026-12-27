@@ -18,7 +18,8 @@ test("local marketplace resolves the bundled server and preapproves only review"
   assert.equal(plugin.policy.authentication, "ON_USE");
   const manifest = json(resolve(root, ".codex-plugin/plugin.json"));
   assert.equal(manifest.name, plugin.name);
-  assert.equal(manifest.version, "0.1.1");
+  assert.equal(manifest.version, "0.2.0");
+  assert.equal(json(resolve(root, "../../package.json")).version, manifest.version);
   assert.equal(manifest.mcpServers, "./.mcp.json");
   assert.equal(manifest.hooks, "./hooks/hooks.json");
   const { mcpServers } = json(resolve(root, manifest.mcpServers));

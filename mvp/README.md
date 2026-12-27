@@ -1,5 +1,7 @@
 # Antigravity review for Codex
 
+**Candidate 0.2.0** · [Acceptance status](acceptance.md)
+
 Use this local Linux plugin when a workflow dispatches an independent reviewer. Codex keeps implementation, inline checks, self-review and built-in `/review`. The plugin adds no review steps.
 
 **Only install on a trusted machine and use with trusted repositories.** Codex automatically approves the `agy_review` server’s `review` tool. Each call starts a fresh `agy acp --dangerously-skip-permissions` with your local login and default model. Antigravity receives the brief and can inspect files, run commands and edit with your account’s privileges without prompting. A review-only request does not enforce read-only access. Consider what code and secrets the reviewer can access before enabling it.
@@ -8,7 +10,7 @@ Use this local Linux plugin when a workflow dispatches an independent reviewer. 
 
 Use Node.js 24, npm and Git. Sign in to Antigravity with `agy` before using the plugin. Ensure both Codex desktop and the CLI inherit a PATH containing `node`, `git` and `agy`. Check with `command -v node git agy` in the launch environment. Run from `mvp/` and keep the local marketplace directory in place.
 
-For SSH use, start Codex from the signed-in account's SSH session. Version 0.1.1 forwards the existing `SSH_CLIENT` value to the review server and agy. It contains the client address and port information. Local sessions can leave it unset. No SSH key or agent forwarding is required.
+For SSH use, start Codex from the signed-in account's SSH session. The plugin forwards the existing `SSH_CLIENT` value to the review server and agy. It contains the client address and port information. Local sessions can leave it unset. No SSH key or agent forwarding is required.
 
 ```sh
 npm ci && npm run build

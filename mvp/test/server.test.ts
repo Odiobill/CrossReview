@@ -43,6 +43,7 @@ async function setup(t: TestContext) {
 
 test("advertises only review and rejects invalid requests before launch", async t => {
   const { client, worktree } = await setup(t);
+  assert.deepEqual(client.getServerVersion(), { name: "agy_review", version: "0.2.0" });
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map(tool => tool.name), ["review"]);
   const schema = tools[0].inputSchema;
