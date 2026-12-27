@@ -16,6 +16,28 @@ The candidate is `agy-review@crossreview-mvp` with Superpowers 7.1.0. Counts ref
 | Desktop | Simulated quota, native fallback and next real ACP review | — | — | — | — | — | Unrun |
 | Desktop | Simulated 400 and missing tool with active rule | — | — | — | — | — | Unrun |
 
+### SSH and approval checks on 0.1.1
+
+| Host and version | Scenario | Actual tool calls | Actual reviewer | First summary line | Verdict | Evidence | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| SSH CLI 0.172.0, agy 1.6.4 | Signed-in independent review in a linked worktree | 1 `agy_review.review`, 0 native | Antigravity | Reviewed by Antigravity. | Reject | The reviewer found the strict comparison and missing equality assertion. The checkout stayed clean. | Passed |
+
+The original MCP launch omitted SSH session information. Direct ACP probes on the VPS reproduced an authentication error with a minimal environment. Restoring either `SSH_CLIENT` or `SSH_CONNECTION` let the same login create a session. Version 0.1.1 forwards just `SSH_CLIENT` when present. The signed-in check used a disposable profile with the reviewed package approved, Node 24.24.0 and three synthetic files. The request named no tool or provider. The session recorded the startup rule and the expected first line.
+
+The [scripted host checks](live/hosts.mjs) passed 12 cases locally on 0.180.0-alpha.5.1 and 12 on the VPS on 0.172.0. Each test used both CLI and app-server sessions with a loopback model and fake agy. The local run used the desktop's bundled app server. The VPS run used `--use-path`. The fake confirmed the SSH variable was absent on local launches and forwarded intact for a synthetic SSH environment.
+
+| Package and approval state | Observed result |
+| --- | --- |
+| New installation awaiting approval | Tool visible, routing rule absent |
+| Initially trusted and identical reinstall | Hook completed, rule delivered and review tool returned a result |
+| Only `.mcp.json` changed and reinstalled | Tool visible, app server reported `plugin contents changed; hook approval required`, rule absent on both hosts |
+| Updated package explicitly approved | Hook completed, rule delivered and tool returned a result in fresh sessions |
+| Disabled | Tool and rule absent |
+
+**Why the trust badge was misleading.** In the local reproduction, the thread's hook inventory still reported `trusted` for the unchanged command. The working-directory inventory reported `modified` for the package. The first VPS experiment had saved only the thread's command approval. Repeating that step or bumping the version alone did not restore delivery in the local reproduction.
+
+**Recovery.** In the isolated local CLI, reviewing the modified SessionStart entry and trusting it interactively saved both command and package approval. Fresh CLI and app-server sessions then received the full rule in the same profile. The scripted check models that approval only in a temporary test home. Use [the interactive procedure](README.md#upgrade-and-renew-hook-approval) for a real profile. Visible desktop acceptance remains pending.
+
 ### Signed-in hosts on `387bcb0`
 
 The bundled desktop app server used an isolated trusted thread with `workspace-write` and approval policy `never`. Codex resumed the unmodified Superpowers workflow at pending review without a reviewer or tool named in the request. The history showed `hook/completed` and three sequential real ACP calls using agy 1.6.3. Each call preserved its reviewer template and linked checkout paths. No per-call prompts appeared.

@@ -8,6 +8,8 @@ Use this local Linux plugin when a workflow dispatches an independent reviewer. 
 
 Use Node.js 24, npm and Git. Sign in to Antigravity with `agy` before using the plugin. Ensure both Codex desktop and the CLI inherit a PATH containing `node`, `git` and `agy`. Check with `command -v node git agy` in the launch environment. Run from `mvp/` and keep the local marketplace directory in place.
 
+For SSH use, start Codex from the signed-in account's SSH session. Version 0.1.1 forwards the existing `SSH_CLIENT` value to the review server and agy. It contains the client address and port information. Local sessions can leave it unset. No SSH key or agent forwarding is required.
+
 ```sh
 npm ci && npm run build
 codex plugin marketplace add "$PWD/market"
@@ -17,7 +19,21 @@ codex plugin add agy-review@crossreview-mvp
 1. Inspect the installed plugin and its synchronous SessionStart command `node "$PLUGIN_ROOT/hooks/route.mjs"` against [the routing hook](market/plugin/hooks/route.mjs). Review and explicitly trust it in Codex hook settings or the CLI’s `/hooks`.
 2. Start a fresh session in a disposable repository. Check that SessionStart **completed** and supplied the routing text. A trust badge or visible tool alone can survive a package change even when execution fails.
 3. Ask Codex to dispatch an independent review of a small change. Check the history for a model-issued `agy_review.review` call that returned a complete report without approval prompts. A direct RPC bypasses this approval check. Verify the absolute `cwd` is the actual checkout root, including for a linked worktree with a `.git` file. Do not substitute the main checkout or the plugin directory.
-4. Repeat on each host. After updating, rebuild, remove and reinstall the plugin, review and trust the new package explicitly, then repeat these fresh-session checks. An untrusted hook cannot announce its own absence.
+4. Repeat on each host. An untrusted hook cannot announce its own absence.
+
+## Upgrade and renew hook approval
+
+For an existing local marketplace, run these commands from `mvp/` when ready to switch versions.
+
+```sh
+npm ci && npm run build
+codex plugin remove agy-review@crossreview-mvp
+codex plugin add agy-review@crossreview-mvp
+```
+
+Changing even `.mcp.json` can invalidate package approval while the hook command stays the same. In the interactive CLI, use `/hooks` or choose **Review hooks** at startup. Open **SessionStart**, select **agy-review@crossreview-mvp**, inspect the updated package and press **t** to trust that entry if it needs review. Use the same Codex profile as the target host.
+
+Start a new session and repeat the delivery and independent review checks above. If you see `plugin contents changed; hook approval required`, stop relying on automatic routing until those checks pass. Reinstalling alone or copying the old hook setting can leave the rule missing. The [acceptance record](acceptance.md) describes the tested recovery.
 
 ## Interpret results
 
@@ -34,9 +50,9 @@ The next independent review tries Antigravity again. If a final answer covers bo
 ## Troubleshooting and local checks
 
 - If routing disappears, check the last hook event for expired trust. Review the installed contents and renew trust before starting a new session.
-- For launch or authentication errors, check PATH and the local agy login from the same account that starts Codex. For failures opening a session, check whether an outer sandbox blocks loopback sockets needed by agy.
+- For launch or authentication errors, run `agy login --status` from the account that starts Codex. On SSH, check `test -n "$SSH_CLIENT"` in the launch shell and look for `SSH_CLIENT` under `env_vars` in `codex mcp get agy_review --json`. For failures opening a session, check whether an outer sandbox blocks loopback sockets needed by agy.
 - The bridge waits up to 1,800 seconds. Codex allows 1,860 seconds for the call including cleanup. A positive integer `AGY_REVIEW_TIMEOUT_SEC` up to 1,800 can shorten the bridge deadline when supplied to the server.
-- Run `npm run check && npm test` for offline tests. Run `node live/hosts.mjs` after building to exercise the CLI on PATH and the desktop app server at `/usr/lib/chatgpt/resources/codex`. It needs Git and loopback access. It uses a temporary home, fake agy and local Responses fixture to check trust, delivery, tool approval and disabling. This does not verify the visible desktop UI or a real model’s routing decisions.
+- Run `npm run check && npm test` for offline tests. Run `node live/hosts.mjs` after building to exercise the CLI on PATH and the desktop app server at `/usr/lib/chatgpt/resources/codex`. On a CLI-only host, use `node live/hosts.mjs --use-path` to run both through the CLI on PATH. The checks need Git and loopback access. They use a temporary home, fake agy and a local Responses fixture to verify SSH forwarding, trust renewal, rule delivery, tool approval and disabling. They do not verify the visible desktop UI or a real model’s routing decisions.
 
 ## Remove
 

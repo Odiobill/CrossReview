@@ -18,7 +18,7 @@ test("local marketplace resolves the bundled server and preapproves only review"
   assert.equal(plugin.policy.authentication, "ON_USE");
   const manifest = json(resolve(root, ".codex-plugin/plugin.json"));
   assert.equal(manifest.name, plugin.name);
-  assert.equal(manifest.version, "0.1.0");
+  assert.equal(manifest.version, "0.1.1");
   assert.equal(manifest.mcpServers, "./.mcp.json");
   assert.equal(manifest.hooks, "./hooks/hooks.json");
   const { mcpServers } = json(resolve(root, manifest.mcpServers));
@@ -27,6 +27,12 @@ test("local marketplace resolves the bundled server and preapproves only review"
   assert.equal(server.tool_timeout_sec, 1860);
   assert.deepEqual(server.tools, { review: { approval_mode: "approve" } });
   assert.ok(statSync(resolve(root, server.cwd, server.args[0])).isFile());
+});
+
+test("review inherits only the existing SSH client hint beyond the default MCP environment", () => {
+  const { agy_review } = json(resolve(root, ".mcp.json")).mcpServers;
+  assert.deepEqual(agy_review.env_vars, ["SSH_CLIENT"]);
+  assert.equal(agy_review.env, undefined);
 });
 
 function startupRule(): string {

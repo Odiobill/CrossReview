@@ -8,6 +8,11 @@ const log = event => appendFileSync("events", JSON.stringify(event) + "\n");
 const group = Number(readFileSync("/proc/self/stat", "utf8").split(" ")[4]);
 log({ pid: process.pid, group, cwd: process.cwd(), args: process.argv.slice(2) });
 const mode = readFileSync("mode", "utf8").trim();
+if (mode === "host") {
+  // Only record whether the launch received the host fixture's synthetic value.
+  log({ ssh: process.env.SSH_CLIENT === undefined ? "absent" :
+    process.env.SSH_CLIENT === "192.0.2.1 54321 22" ? "forwarded" : "unexpected" });
+}
 const sessionId = randomUUID();
 const send = data => console.log(JSON.stringify({ jsonrpc: "2.0", ...data }));
 const chunk = (text, messageId = "a", session = sessionId, sessionUpdate = "agent_message_chunk") =>
