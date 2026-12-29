@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CrossReview — Independent Antigravity reviews for Codex</title>
+  <meta name="description" content="Give your Codex workflow a second reviewer. Antigravity checks code, plans and designs in your Git worktree. Codex handles fixes. For Linux Desktop and CLI.">
+  <meta name="theme-color" content="#f8f8ff">
+  <link rel="canonical" href="https://odiobill.github.io/CrossReview/">
+  <link rel="icon" href="assets/crossreview.svg" type="image/svg+xml">
+  <meta property="og:title" content="CrossReview for Codex">
+  <meta property="og:description" content="Codex implements. Antigravity reviews. Codex fixes.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://odiobill.github.io/CrossReview/">
+  <link rel="stylesheet" href="site.css">
+  <script defer src="site.js"></script>
+</head>
+<body>
+  <header class="wrap">
+    <a class="brand" href="./"><img src="assets/crossreview.svg" alt="" width="34" height="34">CrossReview</a>
+    <nav aria-label="Main">
+      <a href="#workflow">How it works</a><a href="#install">Install</a>
+      <a class="repo" href="https://github.com/Odiobill/CrossReview">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+  <main>
+    <div class="hero">
+      <div class="wrap split">
+        <div>
+          <p class="label"><span class="dot"></span> Codex plugin for Linux</p>
+          <h1>One change.<br><em>Two perspectives.</em></h1>
+          <p class="intro">Codex builds the change. Antigravity reviews it in the same Git worktree. Codex brings the findings back and handles the fixes.</p>
+          <div class="actions">
+            <a class="button" href="#install">Install CrossReview <span aria-hidden="true">↓</span></a>
+            <a href="https://github.com/Odiobill/CrossReview#readme">Read the guide <span aria-hidden="true">↗</span></a>
+          </div>
+        </div>
+        <section class="demo" aria-label="Interactive example of a review">
+          <div class="editor">
+            <div class="file"><span aria-hidden="true">{ }</span> shipping.mjs <small>EXAMPLE</small></div>
+            <pre><code><span><i>1</i><b>function</b> <strong>shipsFree</strong>(total, min) {</span>
+<span class="line"><i>2</i>  <b>return</b> total <mark id="operator">&gt;</mark> min;</span>
+<span><i>3</i>}</span></code></pre>
+          </div>
+          <div class="reply">
+            <div aria-live="polite">
+              <h2><img src="assets/crossreview.svg" alt="" width="23" height="23"><span id="who">Antigravity review</span><small>Line 2</small></h2>
+              <p id="finding">An order of $25 should qualify for free shipping at the $25 minimum. Use <code>&gt;=</code> and test equality.</p>
+            </div>
+            <button type="button" id="toggle" hidden>Show the fix →</button>
+          </div>
+        </section>
+      </div>
+    </div>
+    <section class="wrap flow" id="workflow">
+      <p class="label">How it works</p>
+      <h2>A second reviewer, on request.</h2>
+      <ol>
+        <li><h3>Ask for a review</h3><p>Request a separate reviewer in Codex Desktop or CLI, or let a workflow like Superpowers ask. Inline checks and <code>/review</code> stay in Codex.</p></li>
+        <li><h3>Check the actual change</h3><p>The startup hook guides Codex to send the brief to a fresh Antigravity session. It can inspect your code, plan or design in the checkout you’re using.</p></li>
+        <li><h3>Act on the findings</h3><p>Codex identifies the reviewer, evaluates the report and makes fixes when requested. A follow-up review can check the corrected diff.</p></li>
+      </ol>
+    </section>
+    <section class="install" id="install">
+      <div class="wrap split">
+        <div>
+          <p class="label">Installation</p>
+          <h2>Start with a trusted repo.</h2>
+          <p>Use Linux, Node.js 24, Git, Codex with plugin support and a signed-in Antigravity CLI. Check that Codex can find <code>node</code>, <code>git</code> and <code>agy</code>.</p>
+          <aside><strong>Before you install</strong>
+            <p>Codex automatically approves the review tool. Antigravity receives your brief and runs with <code>--dangerously-skip-permissions</code>. It can read files, run commands and edit with your privileges without asking.</p>
+            <a href="#access">Data and permissions ↓</a>
+          </aside>
+        </div>
+        <div>
+          <div class="terminal">
+            <div class="file">Terminal <button type="button" id="copy" aria-live="polite" hidden>Copy commands</button></div>
+            <pre><code id="commands">codex plugin marketplace add Odiobill/CrossReview
+codex plugin add crossreview@crossreview</code></pre>
+          </div>
+          <h3>Trust the hook</h3>
+          <p>Restart Desktop or open a fresh CLI session. In hook settings or <code>/hooks</code>, inspect <a href="https://github.com/Odiobill/CrossReview/blob/main/plugin/hooks/route.mjs">the SessionStart hook</a> for <code>crossreview@crossreview</code>. Trust it if you accept the permissions.</p>
+          <h3>Try it in a new thread</h3>
+          <blockquote>Ask a separate reviewer to check the staged diff for boundary errors and missing tests. Report the findings without making edits.</blockquote>
+          <p>Look for a <code>crossreview.review</code> call and the reviewer’s name in the response.</p>
+        </div>
+      </div>
+    </section>
+    <section class="wrap questions" id="access">
+      <h2>Data and permissions</h2>
+      <h3>What can Antigravity access?</h3>
+      <p>The local plugin passes the review brief and checkout path to your signed-in <code>agy</code> CLI. Antigravity can access files available to your account, including ignored files and secrets, and send context to its service. A review-only prompt does not restrict those permissions. For SSH sessions the plugin forwards <code>SSH_CLIENT</code>, which includes address and port information.</p>
+      <p>CrossReview runs locally and adds no analytics or hosted review service. Your Codex and Antigravity accounts and their data settings apply. Disable the plugin before working in an untrusted repository and start a fresh session.</p>
+      <details>
+        <summary>What happens if the review fails?</summary>
+        <p>Only confirmed individual quota exhaustion allows a single native Codex review with the same brief. Other errors stop the review step. The next independent review tries Antigravity again.</p>
+      </details>
+      <details>
+        <summary>How do I update or uninstall?</summary>
+        <p>Follow the <a href="https://github.com/Odiobill/CrossReview#upgrade">upgrade guide</a> or <a href="https://github.com/Odiobill/CrossReview#remove">removal steps</a>. Package changes can require fresh hook approval.</p>
+      </details>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="./"><img src="assets/crossreview.svg" width="26" height="26" alt="">CrossReview</a>
+    <a href="https://github.com/Odiobill/CrossReview/releases/latest">Releases</a>
+    <a href="https://github.com/Odiobill/CrossReview/issues">Support</a>
+    <a href="https://github.com/Odiobill/CrossReview/blob/main/LICENSE">MIT license</a>
+  </footer>
+</body>
+</html>
