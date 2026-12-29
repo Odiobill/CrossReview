@@ -1,6 +1,6 @@
-# Codex → Antigravity review delegation
+# CrossReview for Codex
 
-25 December 2026 · Revised MVP design after the [feasibility spike](../../validation/2026-12-25-review-delegation-spike.md) · [Implementation plan](../plans/2026-12-25-codex-agy-review.md)
+25 December 2026 · Revised MVP design after the [feasibility spike](../../validation/2026-12-25-review-delegation-spike.md) · [Implementation plan](../plans/2026-12-25-codex-crossreview.md)
 
 ## Decision
 
@@ -23,7 +23,7 @@ The spike used Linux, Codex 0.180.0-alpha.5.1, agy 1.6.3 and Superpowers 7.1.0. 
 
 - Build under `mvp/` from scratch. Leave the existing plugin, marketplace, tests and installed configuration untouched.
 - Target local Linux desktop and CLI, Node.js 24 and a logged-in `agy` on PATH. Use TypeScript and the official ACP and MCP SDKs.
-- Ship `agy-review@crossreview-mvp` with one server `agy_review` and one tool `review(prompt, cwd)`.
+- Ship `crossreview@crossreview` with one server `crossreview` and one tool `review(prompt, cwd)`.
 - Use a synchronous trusted `SessionStart` hook. Never edit global `AGENTS.md` or patch Superpowers.
 - Launch `agy acp --dangerously-skip-permissions` with the default model. One fresh process and session per call. No bridge retry.
 - Default bridge timeout is 1,800 seconds. Bundled `tool_timeout_sec` is 1,860. Set `tools.review.approval_mode` to `approve` only for this tool.
@@ -63,11 +63,11 @@ type ReviewResult =
 The quota result identifies the attempted provider. Only Codex can attest to the subsequent native review. Keep diagnostics short and specific to the failing stage. Exclude credentials, environment dumps, full prompts, raw logs and partial reviews. Reserve stdout for MCP.
 
 1. Start the deadline before launch. Spawn directly without a shell. Initialize ACP with empty client capabilities and create a session with `mcpServers: []`. Antigravity uses its own filesystem and tools. Do not send model overrides or change login state.
-2. Send the original brief followed by a transport instruction asking for a unique final line `AGY_REVIEW_DONE_<uuid>` after the complete report. Generate a fresh UUID per call. This extra line is the only change to the requested response format. Strip it before returning the report. Validate compatibility with the actual template early.
+2. Send the original brief followed by a transport instruction asking for a unique final line `CROSSREVIEW_DONE_<uuid>` after the complete report. Generate a fresh UUID per call. This extra line is the only change to the requested response format. Strip it before returning the report. Validate compatibility with the actual template early.
 3. Collect text only from this session's `agent_message_chunk` updates in order. Preserve message boundaries where available. Ignore thoughts, tool output and unrelated sessions. Join split chunks before classification.
 4. On completion, failure, cancellation or server shutdown, release streams and timers, terminate the owned process group and reap the child. Escalate from TERM to KILL after two seconds if needed. No cross-call cleanup. A cleanup failure cannot yield approval.
 
-Allow a positive integer `AGY_REVIEW_TIMEOUT_SEC` override up to 1,800 seconds for shorter local runs. Invalid values fail visibly. The one-minute margin gives the bridge time to stop the child and return a useful error ahead of the host timeout. If the host cancels first, finish cleanup even if the caller is gone.
+Allow a positive integer `CROSSREVIEW_TIMEOUT_SEC` override up to 1,800 seconds for shorter local runs. Invalid values fail visibly. The one-minute margin gives the bridge time to stop the child and return a useful error ahead of the host timeout. If the host cancels first, finish cleanup even if the caller is gone.
 
 ### Result precedence
 

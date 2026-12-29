@@ -1,4 +1,4 @@
-# Codex → Antigravity Review Delegation Implementation Plan
+# CrossReview for Codex implementation plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -8,13 +8,13 @@
 
 **Tech Stack:** Node.js 24, npm, TypeScript, Node test runner, `@agentclientprotocol/sdk`, `@modelcontextprotocol/sdk`, Zod and esbuild.
 
-**Spec:** [Revised design](../specs/2026-12-25-codex-agy-review-design.md) · [Spike evidence](../../validation/2026-12-25-review-delegation-spike.md)
+**Spec:** [Revised design](../specs/2026-12-25-codex-crossreview-design.md) · [Spike evidence](../../validation/2026-12-25-review-delegation-spike.md)
 
 ## Global Constraints
 
 - Build under `mvp/` from scratch. Leave the existing plugin, marketplace, tests and installed configuration untouched.
 - Target local Linux desktop and CLI, Node.js 24 and a logged-in `agy` on PATH. Use TypeScript and the official ACP and MCP SDKs.
-- Ship `agy-review@crossreview-mvp` with one server `agy_review` and one tool `review(prompt, cwd)`.
+- Ship `crossreview@crossreview` with one server `crossreview` and one tool `review(prompt, cwd)`.
 - Use a synchronous trusted `SessionStart` hook. Never edit global `AGENTS.md` or patch Superpowers.
 - Launch `agy acp --dangerously-skip-permissions` with the default model. One fresh process and session per call. No bridge retry.
 - Default bridge timeout is 1,800 seconds. Bundled `tool_timeout_sec` is 1,860. Set `tools.review.approval_mode` to `approve` only for this tool.
@@ -93,7 +93,7 @@ assert.throws(() => process.kill(-expiredGroup, 0), {code: "ESRCH"})
 
 - [ ] **Cover failure precedence.** Assert no launch for blank prompt, relative or absent directory, invalid timeout and pre-aborted signal. With a one-second timeout, cover hung initialization and an `end_turn` emitted on TERM. Abort during prompt. Assert `error`, one launch at most, bounded completion and no surviving child group after each outcome. Include missing executable, transport EOF and invalid arguments.
 - [ ] **Run** `node --test test/review.test.ts`. Expect a missing `review.ts` failure.
-- [ ] **Implement** `review` in `src/review.ts`. Resolve the timeout from `AGY_REVIEW_TIMEOUT_SEC` in the range 1–1800. Use a detached Linux process group and SDK stdio connection. Generate `AGY_REVIEW_DONE_<uuid>` with `randomUUID()` and append it via `withMarker`. Use the supplied absolute repository directory for both spawn and `session/new`. Drain stderr safely. Latch cancellation, timeout or transport failure before cleanup. Terminate, wait, escalate after two seconds and reap the owned child in all paths. Pass only matching agent text to Task 1.
+- [ ] **Implement** `review` in `src/review.ts`. Resolve the timeout from `CROSSREVIEW_TIMEOUT_SEC` in the range 1–1800. Use a detached Linux process group and SDK stdio connection. Generate `CROSSREVIEW_DONE_<uuid>` with `randomUUID()` and append it via `withMarker`. Use the supplied absolute repository directory for both spawn and `session/new`. Drain stderr safely. Latch cancellation, timeout or transport failure before cleanup. Terminate, wait, escalate after two seconds and reap the owned child in all paths. Pass only matching agent text to Task 1.
 - [ ] **Verify offline** with `npm run check && npm test`. Expect all tests to pass without Google traffic.
 - [ ] **Create a live compatibility check** in `live/review.ts`. Accept the installed Superpowers skill directory as argument. Fill its actual task-reviewer template using synthetic ignored brief, report and diff files and real base/head commits in a disposable linked checkout. Use the deadline example from the spike. Assert complete reports, both verdicts, a finding on equality for `>`, approval for `>=` with three boundary tests, no leaked marker and no file changes. Clean up the fixture in all cases.
 - [ ] **Run** `node live/review.ts "$HOME/.codex/plugins/cache/openai-curated-remote/superpowers/7.1.0/skills/subagent-driven-development"` on the intended trusted machine. Expect two successful calls and opposing verdicts. If the marker conflicts with the real format, revise the suffix and its tests before packaging. Record a blocked live run honestly.
@@ -117,7 +117,7 @@ assert.equal(Boolean(result.isError), expected.status === "error")
 
 - [ ] **Run** `node --test test/server.test.ts`. Expect the bundle to be absent.
 - [ ] **Implement** `src/server.ts` with the official stdio server, strict input validation, SDK request cancellation and shutdown cancellation for every active call. Preserve quota as a handled outcome. Send no logs to stdout.
-- [ ] **Build** a bundled Node 24 ESM entry with esbuild in `build.mjs`. Declare command `node`, args `["./server.mjs"]`, plugin-relative `cwd: "."`, the timeout and tool-specific approval under `mcpServers.agy_review` in `.mcp.json`. Check the packaged path through an actual install in Task 4.
+- [ ] **Build** a bundled Node 24 ESM entry with esbuild in `build.mjs`. Declare command `node`, args `["./server.mjs"]`, plugin-relative `cwd: "."`, the timeout and tool-specific approval under `mcpServers.crossreview` in `.mcp.json`. Check the packaged path through an actual install in Task 4.
 - [ ] **Verify** `npm run check && npm test` returns all green for success, quota, error, validation and shutdown against the standalone bundle.
 - [ ] **Commit** with `git add src/server.ts build.mjs market/plugin/.mcp.json test/server.test.ts package.json package-lock.json && git commit -m "Bundle a single typed review tool for Codex"`.
 
@@ -138,7 +138,7 @@ assert.deepEqual(server.tools, {review: {approval_mode: "approve"}})
 ```
 
 - [ ] **Run** `node --test test/package.test.ts`. Expect missing package files.
-- [ ] **Implement** the local marketplace with source `./plugin`, version `0.1.0`, `ON_USE` authentication policy, manifest references to `./.mcp.json` and `./hooks/hooks.json`, and synchronous command `node "$PLUGIN_ROOT/hooks/route.mjs"`. Keep the rule workflow-neutral and follow the spec's routing table verbatim for notices. Never ask Codex to spawn an extra reviewer.
+- [ ] **Implement** the local marketplace with source `./plugin`, version `0.2.0`, `ON_USE` authentication policy, manifest references to `./.mcp.json` and `./hooks/hooks.json`, and synchronous command `node "$PLUGIN_ROOT/hooks/route.mjs"`. Keep the rule workflow-neutral and follow the spec's routing table verbatim for notices. Never ask Codex to spawn an extra reviewer.
 - [ ] **Add the host check** in `live/hosts.mjs`. Use an isolated temporary `CODEX_HOME`, local marketplace, fake agy and loopback Responses fixture. Exercise `codex exec` and the bundled `codex app-server --stdio` through model-issued calls. Verify first-request hook text, successful hook completion, plugin-relative launch and returned review text. Check the untrusted and changed-package cases, then disable and start fresh. Never modify real hook trust. Clean up temporary state.
 - [ ] **Document** `npm ci && npm run build`, local marketplace add/install and removal, hook review, explicit trust after updates, the unrestricted execution implications, login and PATH, loopback failures, expired trust and worktree selection in `README.md`. A successful direct RPC alone cannot prove approval.
 - [ ] **Verify** `npm ci && npm run check && npm test && node live/hosts.mjs`. Expect both trusted hosts to deliver the rule and complete the model-issued call, an untrusted or changed hook to fail readiness, and disabled sessions to contain neither rule nor tool.

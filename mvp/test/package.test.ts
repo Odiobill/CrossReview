@@ -10,30 +10,32 @@ const root = resolve(import.meta.dirname, "../market/plugin");
 
 test("local marketplace resolves the bundled server and preapproves only review", () => {
   const market = json(resolve(root, "../.agents/plugins/marketplace.json"));
-  assert.equal(market.name, "crossreview-mvp");
+  assert.equal(market.name, "crossreview");
   assert.equal(market.plugins.length, 1);
   const [plugin] = market.plugins;
-  assert.equal(plugin.name, "agy-review");
+  assert.equal(plugin.name, "crossreview");
   assert.deepEqual(plugin.source, { source: "local", path: "./plugin" });
   assert.equal(plugin.policy.authentication, "ON_USE");
   const manifest = json(resolve(root, ".codex-plugin/plugin.json"));
   assert.equal(manifest.name, plugin.name);
   assert.equal(manifest.version, "0.2.0");
-  assert.equal(json(resolve(root, "../../package.json")).version, manifest.version);
+  const npm = json(resolve(root, "../../package.json"));
+  assert.equal(npm.name, manifest.name);
+  assert.equal(npm.version, manifest.version);
   assert.equal(manifest.mcpServers, "./.mcp.json");
   assert.equal(manifest.hooks, "./hooks/hooks.json");
   const { mcpServers } = json(resolve(root, manifest.mcpServers));
-  assert.deepEqual(Object.keys(mcpServers), ["agy_review"]);
-  const server = mcpServers.agy_review;
+  assert.deepEqual(Object.keys(mcpServers), ["crossreview"]);
+  const server = mcpServers.crossreview;
   assert.equal(server.tool_timeout_sec, 1860);
   assert.deepEqual(server.tools, { review: { approval_mode: "approve" } });
   assert.ok(statSync(resolve(root, server.cwd, server.args[0])).isFile());
 });
 
 test("review inherits only the existing SSH client hint beyond the default MCP environment", () => {
-  const { agy_review } = json(resolve(root, ".mcp.json")).mcpServers;
-  assert.deepEqual(agy_review.env_vars, ["SSH_CLIENT"]);
-  assert.equal(agy_review.env, undefined);
+  const { crossreview } = json(resolve(root, ".mcp.json")).mcpServers;
+  assert.deepEqual(crossreview.env_vars, ["SSH_CLIENT"]);
+  assert.equal(crossreview.env, undefined);
 });
 
 function startupRule(): string {
@@ -56,6 +58,7 @@ test("routing excludes controller instructions that could trigger a second dispa
 
 test("synchronous startup from another directory supplies independent review boundaries", () => {
   const rule = startupRule();
+  assert.match(rule, /\bcrossreview\.review\(prompt, cwd\)/u);
   assert.match(rule, /first line.*final answer.*without formatting or paraphrase/iu);
   assert.ok(rule.includes("Reviewed by Antigravity."));
   assert.ok(rule.includes("Antigravity quota exhausted, reviewed natively by Codex."));

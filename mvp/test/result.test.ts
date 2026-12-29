@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { classify, withMarker } from "../src/result.ts";
 
-const m = "AGY_REVIEW_DONE_00000000-0000-4000-8000-000000000001";
+const m = "CROSSREVIEW_DONE_00000000-0000-4000-8000-000000000001";
 const q = "⚠ RESOURCE_EXHAUSTED (code 429): Individual quota reached.";
 
 test("the transport instruction follows the original brief and names the marker once", () => {
@@ -59,7 +59,7 @@ for (const [name, text] of [
   ["empty text", ""],
   ["marker alone", m],
   ["blank report", "  \n" + m],
-  ["wrong marker", "Approved\nAGY_REVIEW_DONE_other"],
+  ["wrong marker", "Approved\nCROSSREVIEW_DONE_other"],
   ["duplicate marker", "Approved\n" + m + "\n" + m],
   ["marker inside prose", "Approved " + m],
   ["marker inside prose and on final line", "Saw " + m + "\n" + m],

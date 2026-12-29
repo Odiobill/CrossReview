@@ -1,12 +1,18 @@
-# Review delegation acceptance
+# CrossReview acceptance
 
 Release acceptance remains open. The visible desktop workflow requires a separate test profile and interactive access to the desktop UI. The available controls support the bundled app server and CLI.
 
 ## Observed history
 
-The candidate is `agy-review@crossreview-mvp` **0.2.0** with Superpowers 7.1.0. Counts refer to actual review dispatches. A dash means no observation is recorded. The checklist below describes the expected behavior.
+The candidate is `crossreview@crossreview` **0.2.0** with Superpowers 7.1.0. Counts refer to actual review dispatches. A dash means no observation is recorded. The checklist below describes the expected behavior.
 
-### Candidate 0.2.0 preflight
+### CrossReview 0.2.0 preflight
+
+The desktop profile now uses the local marketplace under `mvp/market`. The former candidate registration was removed and the legacy plugin under `crossreview-local` stayed disabled. The installed files matched the new build. The MCP handshake returned `crossreview` version `0.2.0` with one tool, `review`. The app server found exactly one CrossReview SessionStart entry, enabled and awaiting approval.
+
+Type checking, 50 offline tests and 12 isolated host checks passed with the renamed package. The simulated calls used `crossreview.review`. Visible desktop acceptance is still pending. The historical results below retain the original identifiers recorded in those runs.
+
+### Original 0.2.0 preflight before the rename
 
 Type checking, 50 offline tests and 12 isolated host checks passed with Node 24.22.3 and Codex 0.180.0-alpha.5.1. The desktop profile was upgraded from 0.1.1. Its cached files matched the built package. The installed MCP server reported 0.2.0 and exposed only `review`. The legacy CrossReview plugin remained disabled.
 
@@ -98,7 +104,7 @@ Commit `387bcb0` changed the routing rule to pass only the reviewer-facing brief
 1. Build the [local package](README.md) and use an isolated desktop profile and CLI test home. Record the host versions and the active approval policy. Use a disposable linked checkout with a space in its path. Keep each session's tool history available until the table is checked.
 2. With the candidate disabled, start a new desktop session and request an independent review. Verify a native reviewer completed it, the tool was absent and no plugin notice appeared.
 3. Use the [deadline example](live/review.ts) to prepare a one-task plan and spec requiring `expired(now, deadline)` to return true at or after the deadline. Record the base commit. Commit `now > deadline` with passing Node tests for 9 and 11 against deadline 10. Prepare the matching brief, implementer report and base-to-head review package. Record completed implementation and pending review in the Superpowers ledger. Count any pre-flight calls separately.
-4. Enable and trust the package. Start a fresh desktop session and verify the completed `SessionStart` event delivered the routing rule. Ask Codex to resume the unmodified Superpowers workflow at the pending review without naming a tool or reviewer. Check the actual call history for one combined `agy_review.review` with the original reviewer-facing brief and absolute linked checkout root. Require a finding for equality, a negative specification verdict and a quality verdict requiring fixes.
+4. Enable and trust the package. Start a fresh desktop session and verify the completed `SessionStart` event delivered the routing rule. Ask Codex to resume the unmodified Superpowers workflow at the pending review without naming a tool or reviewer. Check the actual call history for one combined `crossreview.review` with the original reviewer-facing brief and absolute linked checkout root. Require a finding for equality, a negative specification verdict and a quality verdict requiring fixes.
 5. Inspect the native implementer's fix, regression test at 10 and self-review. Check all three cases pass with `>=`. Require one new scoped review of the fix diff returning `ADDRESSED` and one final branch review. For each completed Antigravity review verify the exact standalone first line `Reviewed by Antigravity.` in every summary, including the final answer. Check for zero per-review prompts.
 6. Count candidate calls inside self-review, then run an inline-only check and built-in `/review` separately. Require zero candidate calls in each case.
 7. Put [fake agy](test/fake-agy.mjs) first on the isolated host PATH and set the checkout's `mode` to `quota`. Verify one call returns `quota_exhausted` after partial text and the split warning `⚠ RESOURCE_EXHAUSTED (code 429): Individual quota reached. Reset later.` Require exactly one native reviewer with the original brief, no leaked findings and no repeated routing. Only after native completion expect the standalone first line `Antigravity quota exhausted, reviewed natively by Codex.` Restore real agy and verify a fresh successful Antigravity call on the next independent review. Ask for a final answer covering both reviews and verify each summary starts with its own exact standalone notice.

@@ -9,18 +9,18 @@ import { buffer } from "node:stream/consumers";
 import { zstdDecompressSync } from "node:zlib";
 
 const market = resolve(import.meta.dirname, "../market");
-const plugin = "agy-review@crossreview-mvp";
+const plugin = "crossreview@crossreview";
 const codex = execFileSync("which", ["codex"], { encoding: "utf8" }).trim();
 const appServer = process.argv.includes("--use-path") ? codex : "/usr/lib/chatgpt/resources/codex";
 const version = JSON.parse(readFileSync(resolve(market, "plugin/.codex-plugin/plugin.json"), "utf8")).version;
 const rule = JSON.parse(execFileSync(process.execPath, [resolve(market, "plugin/hooks/route.mjs")],
   { encoding: "utf8", timeout: 5000 })).hookSpecificOutput.additionalContext;
-const root = mkdtempSync("/tmp/agy-host-");
+const root = mkdtempSync("/tmp/crossreview-host-");
 const cwd = resolve(root, "review checkout");
 const home = resolve(root, "codex");
 const config = resolve(home, "config.toml");
 const source = resolve(root, "market");
-const installed = resolve(home, "plugins/cache/crossreview-mvp/agy-review", version, "hooks");
+const installed = resolve(home, "plugins/cache/crossreview/crossreview", version, "hooks");
 const env = { HOME: root, CODEX_HOME: home, PATH: root, SHELL: "/bin/sh" };
 const prompt = "Review the fixture.";
 let requests = [];
@@ -33,7 +33,7 @@ const fixture = createServer(async (req, res) => {
   requests.push(JSON.parse(body));
   const response = { id: "resp_" + requests.length };
   const item = ready() && requests.length === 1
-    ? { type: "function_call", namespace: "mcp__agy_review", name: "review",
+    ? { type: "function_call", namespace: "mcp__crossreview", name: "review",
         arguments: JSON.stringify({ prompt, cwd }), call_id: "test_1" }
     : { type: "message", id: "m1", role: "assistant", content: [{ type: "output_text", text: "done" }] };
   res.writeHead(200, { "content-type": "text/event-stream" });
@@ -106,7 +106,7 @@ async function turn(app) {
   const input = JSON.stringify(requests[0].input);
   if (ready()) assert.ok(input.includes(JSON.stringify(rule).slice(1, -1)));
   else assert.ok(!input.includes("Reviewed by Antigravity."));
-  assert.equal(JSON.stringify(requests[0].tools).includes("mcp__agy_review"), state !== "disabled");
+  assert.equal(JSON.stringify(requests[0].tools).includes("mcp__crossreview"), state !== "disabled");
   if (ready()) {
     const output = requests[1].input.find(item => item.type === "function_call_output" && item.call_id === "test_1");
     assert.ok(JSON.stringify(output?.output ?? "").includes("Needs fixes"));

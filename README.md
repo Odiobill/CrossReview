@@ -1,3 +1,5 @@
+> **CrossReview 0.2.0 candidate** · Follow the [candidate installation guide](mvp/README.md) and register `mvp/market`. The instructions below cover the legacy 0.1.x plugin. Both marketplaces use the name `crossreview`. Keep only one version enabled.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="plugin/assets/crossreview-dark.svg">

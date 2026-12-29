@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "agy_review": {
+    "crossreview": {
       "command": "node",
       "args": ["./server.mjs"],
       "cwd": ".",

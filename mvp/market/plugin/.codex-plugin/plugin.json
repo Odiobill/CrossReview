@@ -1,7 +1,8 @@
 {
-  "name": "agy-review",
+  "name": "crossreview",
   "version": "0.2.0",
-  "description": "Route independent Codex reviews to Antigravity.",
+  "description": "Delegate independent reviews from Codex while keeping implementation and fixes in the original workflow.",
+  "interface": { "displayName": "CrossReview" },
   "mcpServers": "./.mcp.json",
   "hooks": "./hooks/hooks.json"
 }

@@ -19,7 +19,7 @@ function fixture(t: TestContext) {
   symlinkSync(process.execPath, join(root, "node"));
   symlinkSync(new URL("./fake-agy.mjs", import.meta.url), join(root, "agy"));
   process.env.PATH = root;
-  process.env.AGY_REVIEW_TIMEOUT_SEC = "1";
+  process.env.CROSSREVIEW_TIMEOUT_SEC = "1";
   const git = (...args: string[]) => execFileSync("/usr/bin/git", args, { cwd: root, env });
   git("init", "-q");
   git("-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgSign=false", "commit", "-qm", "base", "--allow-empty");
@@ -59,7 +59,7 @@ test("fresh calls preserve linked worktrees and briefs and isolate only the requ
     const text = prompt.params.prompt[0].text;
     assert.ok(text.startsWith(input.prompt + "\n\n"));
     const marker = text.split("\n").at(-1);
-    assert.match(marker, /^AGY_REVIEW_DONE_[\da-f-]{36}$/);
+    assert.match(marker, /^CROSSREVIEW_DONE_[\da-f-]{36}$/);
     return { marker, session: prompt.params.sessionId };
   }));
   assert.notEqual(prompts[0].marker, prompts[1].marker);
@@ -89,7 +89,7 @@ test("invalid inputs, timeout settings and prior cancellation never launch agy",
   }
   assert.equal((await review(input, AbortSignal.abort())).status, "error");
   for (const value of ["", "0", "1.5", "1e2", "1801", "abc"]) {
-    process.env.AGY_REVIEW_TIMEOUT_SEC = value;
+    process.env.CROSSREVIEW_TIMEOUT_SEC = value;
     assert.equal((await review(input)).status, "error");
   }
   assert.deepEqual(events(input), []);
@@ -150,7 +150,7 @@ test("one-second deadline covers initialization, wins over late end_turn and esc
 
 test("abort during prompt terminates the child and its descendant promptly", async t => {
   const input = fixture(t)("descendant");
-  process.env.AGY_REVIEW_TIMEOUT_SEC = "5";
+  process.env.CROSSREVIEW_TIMEOUT_SEC = "5";
   const controller = new AbortController();
   const pending = review(input, controller.signal);
   for (let i = 0; i < 100 && !events(input).at(-1)?.descendant; i++) await delay(10);

@@ -8,7 +8,7 @@ import { review } from "../src/review.ts";
 const template = readFileSync(join(process.argv[2], "task-reviewer-prompt.md"), "utf8")
   .split("  prompt: |\n")[1]?.split("\n```")[0].replace(/^    /gm, "");
 assert.ok(template?.includes("[BRIEF_FILE]") && template.includes("Task quality:"));
-const root = mkdtempSync(join(tmpdir(), "agy synthetic "));
+const root = mkdtempSync(join(tmpdir(), "crossreview synthetic "));
 const cwd = join(root, "review checkout");
 const git = (dir: string, ...args: string[]) => execFileSync("git", [
   "-c", "user.name=Fixture", "-c", "user.email=fixture@example.org", "-c", "commit.gpgSign=false", ...args
@@ -63,7 +63,7 @@ try {
     assert.deepEqual(snapshot(), before);
     if (result.status !== "ok") throw new Error(result.detail);
     const report = result.review;
-    assert.doesNotMatch(report, /AGY_REVIEW_DONE_/);
+    assert.doesNotMatch(report, /CROSSREVIEW_DONE_/);
     for (const section of ["Strengths", "Issues", "Assessment", "Reasoning"]) assert.ok(report.includes(section));
     assert.match(report, fixed ? /✅\s*\**Spec compliant/i : /❌\s*\**Issues found/i);
     assert.match(report, fixed ? /Task quality:[*\s]+Approved/i : /Task quality:[*\s]+Needs fixes/i);

@@ -49,9 +49,9 @@ export async function review(input: ReviewInput, signal?: AbortSignal): Promise<
   if (typeof input?.prompt !== "string" || !input.prompt.trim()) return error("Missing review prompt.");
   const { cwd, prompt } = input;
   if (typeof cwd !== "string" || !isAbsolute(cwd)) return error("Expected an absolute review directory.");
-  const seconds = process.env.AGY_REVIEW_TIMEOUT_SEC ?? "1800";
+  const seconds = process.env.CROSSREVIEW_TIMEOUT_SEC ?? "1800";
   if (!/^[1-9]\d*$/.test(seconds) || Number(seconds) > 1800) {
-    return error("AGY_REVIEW_TIMEOUT_SEC must be an integer from 1 to 1800.");
+    return error("CROSSREVIEW_TIMEOUT_SEC must be an integer from 1 to 1800.");
   }
   if (signal?.aborted) return error("Review cancelled.");
 
@@ -138,7 +138,7 @@ export async function review(input: ReviewInput, signal?: AbortSignal): Promise<
     stage = "session creation";
     ({ sessionId } = await agent.request("session/new", { cwd, mcpServers: [] }));
     stage = "prompt";
-    const marker = "AGY_REVIEW_DONE_" + randomUUID();
+    const marker = "CROSSREVIEW_DONE_" + randomUUID();
     const response = await agent.request("session/prompt", {
       sessionId, prompt: [{ type: "text", text: withMarker(prompt, marker) }]
     });
