@@ -10,7 +10,7 @@
 
 CrossReview is a Linux plugin for Codex Desktop and CLI. When a workflow asks for a separate reviewer of code, a plan, a spec or a design, Codex sends the review brief to Antigravity in the same Git checkout. Codex keeps implementation, fixes, inline checks, self-review and built-in `/review`.
 
-**[Version 0.2.0](docs/releases/0.2.0.md)** · [Upgrading from 0.1.x](#upgrade) · [Test results](docs/validation/0.2.0.md)
+[Website](https://odiobill.github.io/CrossReview/) · **[Version 0.2.1](docs/releases/0.2.1.md)** · [Upgrading from 0.1.x](#upgrade) · [Test results](docs/validation/0.2.0.md)
 
 > [!WARNING]
 > **Use only with trusted repositories and a trusted account.** Codex automatically approves `crossreview.review`. Each call starts `agy acp --dangerously-skip-permissions` with your login and default model. Antigravity receives the brief and can read files, run commands and edit with your privileges without asking. A request to review only cannot enforce read-only access. The old per-repository permission gates are gone.
@@ -62,7 +62,7 @@ codex plugin list --marketplace crossreview --json
 
 If you registered the development folder `mvp/market`, run `codex plugin marketplace remove crossreview` and register the repository root before installing. To replace a build with the same version, run `codex plugin remove crossreview@crossreview` before adding the plugin again.
 
-Confirm version `0.2.0`, restart Desktop or open a new CLI session, then [check the hook and review](#trust-the-hook-and-try-a-review). A package change can require fresh approval even when the hook command stays the same.
+Confirm version `0.2.1`, restart Desktop or open a new CLI session, then [check the hook and review](#trust-the-hook-and-try-a-review). A package change can require fresh approval even when the hook command stays the same.
 
 ## Troubleshooting
 

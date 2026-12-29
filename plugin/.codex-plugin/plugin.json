@@ -1,8 +1,37 @@
 {
   "name": "crossreview",
-  "version": "0.2.0",
-  "description": "Delegate independent reviews from Codex while keeping implementation and fixes in the original workflow.",
-  "interface": { "displayName": "CrossReview" },
+  "version": "0.2.1",
+  "description": "Send independent reviews of code, plans and designs to Antigravity from Codex Desktop or CLI on Linux.",
+  "author": {
+    "name": "Odiobill",
+    "url": "https://github.com/Odiobill"
+  },
+  "homepage": "https://odiobill.github.io/CrossReview/",
+  "repository": "https://github.com/Odiobill/CrossReview",
+  "license": "MIT",
+  "keywords": ["code-review", "codex", "antigravity", "git-worktree", "mcp", "linux"],
+  "interface": {
+    "displayName": "CrossReview",
+    "shortDescription": "Independent Antigravity reviews for Codex",
+    "longDescription": "When you or your workflow request a separate reviewer, Antigravity checks the change in your Git worktree. Codex handles fixes and inline checks. Requires Linux, Node.js 24, Git and a signed-in agy CLI. Use only with trusted repositories. Codex allows the review tool to run automatically. Antigravity can read files, run commands and edit without prompting.",
+    "developerName": "Odiobill",
+    "category": "Developer Tools",
+    "capabilities": ["Interactive", "Read", "Write"],
+    "defaultPrompt": [
+      "Ask a separate reviewer to check the staged diff for bugs and missing tests.",
+      "Ask a separate reviewer to check my implementation plan for gaps and risks.",
+      "Ask a separate reviewer to verify each previous finding against the latest fix."
+    ],
+    "websiteURL": "https://odiobill.github.io/CrossReview/",
+    "supportURL": "https://github.com/Odiobill/CrossReview/issues",
+    "privacyPolicyURL": "https://odiobill.github.io/CrossReview/#access",
+    "brandColor": "#4332C5",
+    "brandColorDark": "#7060E8",
+    "composerIcon": "./assets/crossreview.svg",
+    "composerIconDark": "./assets/crossreview-dark.svg",
+    "logo": "./assets/crossreview.svg",
+    "logoDark": "./assets/crossreview-dark.svg"
+  },
   "mcpServers": "./.mcp.json",
   "hooks": "./hooks/hooks.json"
 }

@@ -18,7 +18,7 @@ test("local marketplace resolves the bundled server and preapproves only review"
   assert.equal(plugin.policy.authentication, "ON_USE");
   const manifest = json(resolve(root, ".codex-plugin/plugin.json"));
   assert.equal(manifest.name, plugin.name);
-  assert.equal(manifest.version, "0.2.0");
+  assert.equal(manifest.version, "0.2.1");
   const npm = json(resolve(root, "../package.json"));
   assert.equal(npm.name, manifest.name);
   assert.equal(npm.version, manifest.version);
@@ -30,6 +30,24 @@ test("local marketplace resolves the bundled server and preapproves only review"
   assert.equal(server.tool_timeout_sec, 1860);
   assert.deepEqual(server.tools, { review: { approval_mode: "approve" } });
   assert.ok(statSync(resolve(root, server.cwd, server.args[0])).isFile());
+});
+
+test("the listing ships both logo variants, useful prompts and project links", () => {
+  const manifest = json(resolve(root, ".codex-plugin/plugin.json"));
+  const ui = manifest.interface;
+  assert.equal(ui.displayName, "CrossReview");
+  assert.equal(ui.websiteURL, "https://odiobill.github.io/CrossReview/");
+  assert.equal(ui.websiteURL, manifest.homepage);
+  assert.equal(ui.supportURL, manifest.repository + "/issues");
+  assert.equal(ui.privacyPolicyURL, manifest.homepage + "#access");
+  assert.match(ui.longDescription, /without prompting/);
+  assert.equal(ui.defaultPrompt.length, 3);
+  for (const prompt of ui.defaultPrompt) assert.match(prompt, /separate reviewer/i);
+  for (const key of ["logo", "logoDark", "composerIcon", "composerIconDark"]) {
+    assert.match(ui[key], /^\.\/assets\/[a-z-]+\.svg$/);
+    assert.match(readFileSync(resolve(root, ui[key]), "utf8"), /<svg /);
+  }
+  assert.notEqual(ui.logo, ui.logoDark);
 });
 
 test("review inherits only the existing SSH client hint beyond the default MCP environment", () => {
