@@ -1,6 +1,6 @@
 # CrossReview acceptance
 
-Release acceptance remains open. The visible desktop workflow requires a separate test profile and interactive access to the desktop UI. The available controls support the bundled app server and CLI.
+Release acceptance remains open. The main review and correction workflow passed in a desktop thread. The remaining scenarios are listed under [Visible desktop](#visible-desktop).
 
 ## Observed history
 
@@ -10,7 +10,7 @@ The candidate is `crossreview@crossreview` **0.2.0** with Superpowers 7.1.0. Cou
 
 The desktop profile now uses the local marketplace under `mvp/market`. The former candidate registration was removed and the legacy plugin under `crossreview-local` stayed disabled. The installed files matched the new build. The MCP handshake returned `crossreview` version `0.2.0` with one tool, `review`. The app server found exactly one CrossReview SessionStart entry, enabled and awaiting approval.
 
-Type checking, 50 offline tests and 12 isolated host checks passed with the renamed package. The simulated calls used `crossreview.review`. Visible desktop acceptance is still pending. The historical results below retain the original identifiers recorded in those runs.
+Type checking, 50 offline tests and 12 isolated host checks passed with the renamed package. The simulated calls used `crossreview.review`. The historical results below retain the original identifiers recorded in those runs.
 
 ### Original 0.2.0 preflight before the rename
 
@@ -20,11 +20,16 @@ Before desktop restart, the package-level SessionStart check reported `untrusted
 
 ### Visible desktop
 
+After restart and user approval, a fresh desktop thread used the normal desktop profile with `workspace-write` and on-request approval. The prompt requested a Superpowers workflow resume without naming a provider or tool. The session contained the startup rule. All three completed calls targeted the same disposable linked worktree and each final summary began with its own exact notice. No per-review approval was requested during the run. Evidence came from desktop thread history, the native implementer's history and the checkout. The UI was not inspected visually.
+
 | Host and version | Scenario | Actual tool calls | Actual reviewer | First summary line | Verdict | Evidence | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Desktop | Disabled baseline and disabled retest | — | — | — | — | — | Unrun |
-| Desktop | Combined task review, native fix, scoped re-review and final branch review | — | — | — | — | — | Unrun |
-| Desktop | Self-review, inline check and built-in `/review` | — | — | — | — | — | Unrun |
+| Desktop 0.180.0-alpha.5.1 | Combined task review | 1 `crossreview.review` | Antigravity | Reviewed by Antigravity. | Needs fixes | Found the strict comparison, missing equality test and incomplete test evidence at `9ada7b0`. | Passed |
+| Desktop 0.180.0-alpha.5.1 | Native fix and self-review | 1 native implementer, 0 MCP reviews | Codex | — | 3 tests passed | The equality test failed before the fix. Commit `de04557` changed `>` to `>=`. Self-review stayed inline. | Passed |
+| Desktop 0.180.0-alpha.5.1 | Scoped re-review | 1 `crossreview.review` | Antigravity | Reviewed by Antigravity. | Approved | All three findings addressed. No new issues. | Passed |
+| Desktop 0.180.0-alpha.5.1 | Final branch review | 1 `crossreview.review` | Antigravity | Reviewed by Antigravity. | Approved | No outstanding findings for `19b953c..de04557`. | Passed |
+| Desktop | Separate inline check and built-in `/review` | — | — | — | — | — | Unrun |
 | Desktop | Simulated quota, native fallback and next real ACP review | — | — | — | — | — | Unrun |
 | Desktop | Simulated 400 and missing tool with active rule | — | — | — | — | — | Unrun |
 
