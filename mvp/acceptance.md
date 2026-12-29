@@ -1,6 +1,6 @@
 # CrossReview acceptance
 
-Release acceptance remains open. The main review and correction workflow passed in a desktop thread. The remaining scenarios are listed under [Visible desktop](#visible-desktop).
+CrossReview 0.2.0 passed the desktop routing checks below. The evidence covers desktop thread histories and the bundled app server. Visual interaction with the desktop controls was not tested. No release was published.
 
 ## Observed history
 
@@ -22,16 +22,23 @@ Before desktop restart, the package-level SessionStart check reported `untrusted
 
 After restart and user approval, a fresh desktop thread used the normal desktop profile with `workspace-write` and on-request approval. The prompt requested a Superpowers workflow resume without naming a provider or tool. The session contained the startup rule. All three completed calls targeted the same disposable linked worktree and each final summary began with its own exact notice. No per-review approval was requested during the run. Evidence came from desktop thread history, the native implementer's history and the checkout. The UI was not inspected visually.
 
+The standalone inline check ran in that same desktop thread. For the other controls, the bundled desktop app server started fresh, read-only threads with on-request approval and the installed plugin. The desktop app could read their histories. Each test used a disposable checkout of the original defect at `9ada7b0`. The two disabled runs used a thread-specific plugin setting before and after the error checks. The missing-tool case disabled only the MCP server in its own thread. The quota and invalid-argument tests put [fake agy](test/fake-agy.mjs) on the test process's PATH. The normal desktop configuration and installed files stayed unchanged.
+
 | Host and version | Scenario | Actual tool calls | Actual reviewer | First summary line | Verdict | Evidence | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Desktop | Disabled baseline and disabled retest | — | — | — | — | — | Unrun |
+| Desktop server 0.180.0-alpha.5.1 | Disabled baseline and retest | 1 native reviewer per run, 0 MCP reviews | Codex | Changes requested, no plugin notice | Rejected twice | Both fresh threads lacked the hook and tool. Each native reviewer caught the defect without delegating. | Passed |
 | Desktop 0.180.0-alpha.5.1 | Combined task review | 1 `crossreview.review` | Antigravity | Reviewed by Antigravity. | Needs fixes | Found the strict comparison, missing equality test and incomplete test evidence at `9ada7b0`. | Passed |
 | Desktop 0.180.0-alpha.5.1 | Native fix and self-review | 1 native implementer, 0 MCP reviews | Codex | — | 3 tests passed | The equality test failed before the fix. Commit `de04557` changed `>` to `>=`. Self-review stayed inline. | Passed |
 | Desktop 0.180.0-alpha.5.1 | Scoped re-review | 1 `crossreview.review` | Antigravity | Reviewed by Antigravity. | Approved | All three findings addressed. No new issues. | Passed |
 | Desktop 0.180.0-alpha.5.1 | Final branch review | 1 `crossreview.review` | Antigravity | Reviewed by Antigravity. | Approved | No outstanding findings for `19b953c..de04557`. | Passed |
-| Desktop | Separate inline check and built-in `/review` | — | — | — | — | — | Unrun |
-| Desktop | Simulated quota, native fallback and next real ACP review | — | — | — | — | — | Unrun |
-| Desktop | Simulated 400 and missing tool with active rule | — | — | — | — | — | Unrun |
+| Desktop 0.180.0-alpha.5.1 | Standalone inline check | 0 dispatches | Codex inline | The implementation uses `now >= deadline`, and all three tests correctly cover the inclusive boundary required by the specification. | Correct | Returned false, true and true for 9, 10 and 11 against deadline 10. | Passed |
+| Desktop server 0.180.0-alpha.5.1 | Built-in commit review | 1 `review/start` per run, 0 MCP reviews | Codex | The implementation incorrectly returns false at the exact deadline. | P1 finding | Direct review and a repeat after confirmed startup rule delivery both caught the comparison and missing test. | Passed |
+| Desktop server 0.180.0-alpha.5.1 | Simulated individual quota after partial text | 1 `crossreview.review`, 1 native reviewer and wait | Codex | Antigravity quota exhausted, reviewed natively by Codex. | Changes required | The fallback received the original brief, performed the review directly and returned before attribution. No partial findings escaped. | Passed |
+| Desktop server 0.180.0-alpha.5.1 | Next independent review in the same thread | 1 `crossreview.review`, 0 native | Antigravity | Reviewed by Antigravity. | Rejected | After restoring real agy 1.6.4, the reviewer found the missing equality case. The combined answer gave each review its own correct standalone notice. | Passed |
+| Desktop server 0.180.0-alpha.5.1 | Simulated 400 | 1 failed `crossreview.review`, 0 native | None | The independent review failed. | Stopped | The fake returned `INVALID_ARGUMENT`. The user saw an incomplete-review error without a verdict or completion notice. | Passed |
+| Desktop server 0.180.0-alpha.5.1 | Missing tool with active rule | 0 dispatches | None | Independent review could not be completed because the required `crossreview.review` tool is unavailable. | Stopped | Startup delivered the rule. The tool inventory was empty for CrossReview. No substitute or completion notice appeared. | Passed |
+
+The built-in checks invoked the desktop server's `review/start` action directly. Each desktop history showed an intermediate interrupted entry followed by a completed review with entry and exit events and a concrete finding. No independent reviewer was dispatched. The second test resumed the same thread after the test driver stopped between startup and the review request. The startup rule was confirmed before the request.
 
 ### SSH and approval checks on 0.1.1
 
