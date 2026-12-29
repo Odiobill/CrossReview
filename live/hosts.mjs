@@ -25,7 +25,7 @@ const env = { HOME: root, CODEX_HOME: home, PATH: root, SHELL: "/bin/sh" };
 const prompt = "Review the fixture.";
 let requests = [];
 let state;
-const ready = () => ["trusted", "reinstalled", "renewed"].includes(state);
+const ready = () => ["trusted", "headless", "reinstalled", "renewed"].includes(state);
 
 const fixture = createServer(async (req, res) => {
   const bytes = await buffer(req);
@@ -112,7 +112,9 @@ async function turn(app) {
     assert.ok(JSON.stringify(output?.output ?? "").includes("Needs fixes"));
     const calls = readFileSync(events, "utf8").trim().split("\n").map(line => JSON.parse(line));
     assert.deepEqual(calls.filter(call => call.ssh).map(call => call.ssh),
-      [state === "trusted" ? "absent" : "forwarded"]);
+      [env.SSH_CLIENT ? "forwarded" : "absent"]);
+    assert.deepEqual(calls.filter(call => call.pid).map(call => call.fileAuth),
+      [state === "headless" ? "true" : undefined]);
   }
   console.log("PASS", app ? "app-server" : "exec", state);
   return { hook, packageHook };
@@ -144,7 +146,9 @@ stream_max_retries = 0
 `);
   execFileSync(codex, ["plugin", "marketplace", "add", source], options);
   execFileSync(codex, ["plugin", "add", plugin], options);
-  for (state of ["untrusted", "trusted", "reinstalled", "changed", "renewed", "disabled"]) {
+  for (state of ["untrusted", "trusted", "headless", "reinstalled", "changed", "renewed", "disabled"]) {
+    if (state === "headless") env.CROSSREVIEW_AGY_FILE_AUTH = "1";
+    else delete env.CROSSREVIEW_AGY_FILE_AUTH;
     if (state === "reinstalled" || state === "changed") {
       // Only the package contents change. Leave the startup command and script alone.
       if (state === "changed") appendFileSync(resolve(source, "plugin/.mcp.json"), "\n");

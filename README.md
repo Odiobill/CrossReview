@@ -10,7 +10,7 @@
 
 CrossReview is a Linux plugin for Codex Desktop and CLI. When a workflow asks for a separate reviewer of code, a plan, a spec or a design, Codex sends the review brief to Antigravity in the same Git checkout. Codex keeps implementation, fixes, inline checks, self-review and built-in `/review`.
 
-[Website](https://odiobill.github.io/CrossReview/) · **[Version 0.2.1](docs/releases/0.2.1.md)** · [Upgrading from 0.1.x](#upgrade) · [Test results](docs/validation/0.2.0.md)
+[Website](https://odiobill.github.io/CrossReview/) · **[Version 0.2.2](docs/releases/0.2.2.md)** · [Headless services](#headless-services) · [Upgrade](#upgrade) · [Desktop acceptance](docs/validation/0.2.0.md)
 
 > [!WARNING]
 > **Use only with trusted repositories and a trusted account.** Codex automatically approves `crossreview.review`. Each call starts `agy acp --dangerously-skip-permissions` with your login and default model. Antigravity receives the brief and can read files, run commands and edit with your privileges without asking. A request to review only cannot enforce read-only access. The old per-repository permission gates are gone.
@@ -38,6 +38,24 @@ For a local installation, replace the marketplace command with `codex plugin mar
 
 Look for a `crossreview.review` call in the thread history. Its `cwd` should be the absolute root of that checkout, including when you use a linked worktree. The hook guides the model. A visible tool or a trust badge alone cannot confirm routing.
 
+### Headless services
+
+If SSH reviews work but a service cannot access the desktop keyring, run the service as the same Linux user with the same home directory as the signed-in SSH session. Check the existing file login first.
+
+```sh
+AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true agy login --status
+```
+
+If the check succeeds, add this line to the environment file of the service that starts Codex.
+
+```ini
+CROSSREVIEW_AGY_FILE_AUTH=1
+```
+
+Wait for active turns to finish before restarting the service. Start a fresh thread and [verify routing](#trust-the-hook-and-try-a-review). Check that `codex mcp get crossreview --json` lists `CROSSREVIEW_AGY_FILE_AUTH` in `env_vars`.
+
+Only the exact value `1` makes CrossReview set `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true` for the `agy` process it launches. Leave it unset for normal desktop and SSH use. The setting selects agy's file storage, so keep its login files private. CrossReview never reads or copies the credentials. This switch was tested with agy 1.6.4. Recheck it when upgrading agy.
+
 ## What happens during a review
 
 CrossReview follows the review steps your workflow already requests. For example, with Superpowers, a combined task review can find a defect, Codex can fix it, and a second review can check the fix. Each call starts a fresh Antigravity session.
@@ -62,7 +80,7 @@ codex plugin list --marketplace crossreview --json
 
 If you registered the development folder `mvp/market`, run `codex plugin marketplace remove crossreview` and register the repository root before installing. To replace a build with the same version, run `codex plugin remove crossreview@crossreview` before adding the plugin again.
 
-Confirm version `0.2.1`, restart Desktop or open a new CLI session, then [check the hook and review](#trust-the-hook-and-try-a-review). A package change can require fresh approval even when the hook command stays the same.
+Confirm version `0.2.2`, restart Desktop or open a new CLI session, then [check the hook and review](#trust-the-hook-and-try-a-review). A package change can require fresh approval even when the hook command stays the same.
 
 ## Troubleshooting
 

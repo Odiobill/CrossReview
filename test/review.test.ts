@@ -66,6 +66,20 @@ test("fresh calls preserve linked worktrees and briefs and isolate only the requ
   assert.notEqual(prompts[0].session, prompts[1].session);
 });
 
+test("only an explicit file auth opt-in overrides agy's storage choice for that child", async t => {
+  const make = fixture(t);
+  delete process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE;
+  delete process.env.CROSSREVIEW_AGY_FILE_AUTH;
+  for (const [mode, expected] of [["default", undefined], ["1", "true"], ["0", undefined],
+    ["true", undefined]] as const) {
+    if (mode !== "default") process.env.CROSSREVIEW_AGY_FILE_AUTH = mode;
+    const input = make(mode);
+    assert.equal((await review(input)).status, "ok");
+    assert.equal(reaped(input)[0].fileAuth, expected);
+    assert.equal(process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, undefined);
+  }
+});
+
 test("split terminal quota after partial findings does not poison the next call", async t => {
   const make = fixture(t);
   const quota = make("quota"), next = make("success");

@@ -6,7 +6,8 @@ import { randomUUID } from "node:crypto";
 
 const log = event => appendFileSync("events", JSON.stringify(event) + "\n");
 const group = Number(readFileSync("/proc/self/stat", "utf8").split(" ")[4]);
-log({ pid: process.pid, group, cwd: process.cwd(), args: process.argv.slice(2) });
+log({ pid: process.pid, group, cwd: process.cwd(), args: process.argv.slice(2),
+  fileAuth: process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE });
 const mode = readFileSync("mode", "utf8").trim();
 if (mode === "host") {
   // Only record whether the launch received the host fixture's synthetic value.

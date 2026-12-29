@@ -56,7 +56,7 @@ export async function review(input: ReviewInput, signal?: AbortSignal): Promise<
   if (signal?.aborted) return error("Review cancelled.");
 
   // Check the requested checkout independently of any repository inherited from Codex.
-  const env = { ...process.env };
+  const { CROSSREVIEW_AGY_FILE_AUTH: fileAuth, ...env } = process.env;
   for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"]) {
     delete env[key];
   }
@@ -86,6 +86,8 @@ export async function review(input: ReviewInput, signal?: AbortSignal): Promise<
   let stage = "launch";
   let result: ReviewResult;
   try {
+    // Headless services can opt into agy's existing file login without changing the host.
+    if (fileAuth === "1") env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "true";
     child = spawn("agy", ["acp", "--dangerously-skip-permissions"], { cwd, env, detached: true });
     child.once("error", () => fail("Could not launch agy."));
     child.once("exit", () => fail("Antigravity exited during review."));

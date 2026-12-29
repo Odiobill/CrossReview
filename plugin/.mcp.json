@@ -4,7 +4,7 @@
       "command": "node",
       "args": ["./server.mjs"],
       "cwd": ".",
-      "env_vars": ["SSH_CLIENT"],
+      "env_vars": ["SSH_CLIENT", "CROSSREVIEW_AGY_FILE_AUTH"],
       "tool_timeout_sec": 1860,
       "tools": {
         "review": { "approval_mode": "approve" }

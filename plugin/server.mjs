@@ -36701,7 +36701,7 @@ var StdioServerTransport = class {
 // plugin/.codex-plugin/plugin.json
 var plugin_default = {
   name: "crossreview",
-  version: "0.2.1",
+  version: "0.2.2",
   description: "Send independent reviews of code, plans and designs to Antigravity from Codex Desktop or CLI on Linux.",
   author: {
     name: "Odiobill",
@@ -40623,7 +40623,7 @@ async function review(input2, signal) {
     return error62("CROSSREVIEW_TIMEOUT_SEC must be an integer from 1 to 1800.");
   }
   if (signal?.aborted) return error62("Review cancelled.");
-  const env = { ...process.env };
+  const { CROSSREVIEW_AGY_FILE_AUTH: fileAuth, ...env } = process.env;
   for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"]) {
     delete env[key];
   }
@@ -40657,6 +40657,7 @@ async function review(input2, signal) {
   let stage = "launch";
   let result;
   try {
+    if (fileAuth === "1") env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "true";
     child = spawn("agy", ["acp", "--dangerously-skip-permissions"], { cwd, env, detached: true });
     child.once("error", () => fail("Could not launch agy."));
     child.once("exit", () => fail("Antigravity exited during review."));

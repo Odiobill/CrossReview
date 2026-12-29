@@ -18,7 +18,7 @@ test("local marketplace resolves the bundled server and preapproves only review"
   assert.equal(plugin.policy.authentication, "ON_USE");
   const manifest = json(resolve(root, ".codex-plugin/plugin.json"));
   assert.equal(manifest.name, plugin.name);
-  assert.equal(manifest.version, "0.2.1");
+  assert.equal(manifest.version, "0.2.2");
   const npm = json(resolve(root, "../package.json"));
   assert.equal(npm.name, manifest.name);
   assert.equal(npm.version, manifest.version);
@@ -50,9 +50,9 @@ test("the listing ships both logo variants, useful prompts and project links", (
   assert.notEqual(ui.logo, ui.logoDark);
 });
 
-test("review inherits only the existing SSH client hint beyond the default MCP environment", () => {
+test("the MCP server accepts the SSH hint and the CrossReview file auth opt-in", () => {
   const { crossreview } = json(resolve(root, ".mcp.json")).mcpServers;
-  assert.deepEqual(crossreview.env_vars, ["SSH_CLIENT"]);
+  assert.deepEqual(crossreview.env_vars, ["SSH_CLIENT", "CROSSREVIEW_AGY_FILE_AUTH"]);
   assert.equal(crossreview.env, undefined);
 });
 

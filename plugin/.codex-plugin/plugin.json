@@ -1,6 +1,6 @@
 {
   "name": "crossreview",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Send independent reviews of code, plans and designs to Antigravity from Codex Desktop or CLI on Linux.",
   "author": {
     "name": "Odiobill",
