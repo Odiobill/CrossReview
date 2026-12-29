@@ -1,17 +1,9 @@
 {
   "name": "crossreview",
-  "plugins": [
-    {
-      "name": "crossreview",
-      "source": {
-        "source": "local",
-        "path": "./plugin"
-      },
-      "policy": {
-        "installation": "AVAILABLE",
-        "authentication": "ON_INSTALL"
-      },
-      "category": "Developer Tools"
-    }
-  ]
+  "plugins": [{
+    "name": "crossreview",
+    "source": { "source": "local", "path": "./plugin" },
+    "policy": { "installation": "AVAILABLE", "authentication": "ON_USE" },
+    "category": "Developer Tools"
+  }]
 }

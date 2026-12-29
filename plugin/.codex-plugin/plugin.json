@@ -1,33 +1,8 @@
 {
   "name": "crossreview",
-  "version": "0.1.10",
-  "description": "Personal mode defaults off per repository. Balanced allows Antigravity reviews and read-only investigations. Edits require separate consent and explicit delegation of tasks or resumable plans. Includes a Git-backed Markdown vault.",
-  "skills": "./skills/",
+  "version": "0.2.0",
+  "description": "Delegate independent reviews from Codex while keeping implementation and fixes in the original workflow.",
+  "interface": { "displayName": "CrossReview" },
   "mcpServers": "./.mcp.json",
-  "author": {
-    "name": "CrossReview"
-  },
-  "interface": {
-    "displayName": "CrossReview",
-    "shortDescription": "Review, delegation and project memory",
-    "longDescription": "Independent perspectives. Shared knowledge. Personal mode defaults off per local repository. Balanced allows Antigravity reviews and Codex-initiated read-only investigations. Edits need separate consent and explicit delegation of tasks or resumable plans. Partial edits may remain. Consent covers linked worktrees, current CLI sign-in, full worktree and native permissions until disabled. Google may retain data and charges are possible. Optional Markdown vault. Requires Linux, Python 3.11+ and Git.",
-    "developerName": "CrossReview",
-    "category": "Developer Tools",
-    "capabilities": [
-      "Interactive",
-      "Read",
-      "Write"
-    ],
-    "defaultPrompt": [
-      "$crossreview doctor",
-      "$crossreview status",
-      "$crossreview vault status"
-    ],
-    "brandColor": "#4332C5",
-    "brandColorDark": "#7060E8",
-    "composerIcon": "./assets/crossreview.svg",
-    "composerIconDark": "./assets/crossreview-dark.svg",
-    "logo": "./assets/crossreview.svg",
-    "logoDark": "./assets/crossreview-dark.svg"
-  }
+  "hooks": "./hooks/hooks.json"
 }
