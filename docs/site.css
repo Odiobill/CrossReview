@@ -49,7 +49,7 @@ em { color: var(--violet); font-family: Georgia, 'Liberation Serif', serif; font
 .button:hover { background: #3323aa; text-decoration: none }
 .demo { position: relative; isolation: isolate; padding: 10px 0 }
 .demo::before {
-  content: ''; position: absolute; inset: -18% -16%; z-index: -1;
+  content: ''; position: absolute; inset: -18% -16%; z-index: -1; pointer-events: none;
   background: radial-gradient(#7060e84a 1px, transparent 1.2px) center/18px 18px;
   mask-image: radial-gradient(ellipse, black 44%, transparent 76%);
 }
@@ -74,11 +74,25 @@ mark { background: #fcada0; color: var(--ink); padding: 2px 4px; border-radius: 
 .reply h2 { font-size: .98rem; letter-spacing: -.02em; gap: 8px }
 .reply small { color: #5c5584; background: #f3f1ff; padding: 5px 8px; border-radius: 5px }
 .reply p { margin: 12px 0; min-height: 3.16em }
-.flow, .install .split, .questions { padding-block: clamp(58px, 6vw, 92px) }
+.flow, .skills, .install .split, .questions { padding-block: clamp(58px, 6vw, 92px) }
 ol { list-style: none; display: grid; grid-template-columns: repeat(3,1fr); gap: 5%; padding: 0; margin-top: 44px }
 li { counter-increment: step; position: relative }
 li::before { content: '0' counter(step); color: var(--violet); display: block; font: 600 .95rem ui-monospace, monospace; margin-bottom: 16px }
 li::after { content: ''; position: absolute; left: 36px; right: 0; top: 9px; height: 1px; background: var(--edge) }
+.skills { border-top: 1px solid var(--edge); display: grid; grid-template-columns: 39% 1fr; gap: 8%; align-items: center }
+.skills > div { min-width: 0 }
+.skills h2 + p { margin: 20px 0 }
+.skills a { font-size: .94rem }
+#choices:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 24px 0 }
+#choices button { border-radius: 9px; border: 1px solid var(--edge); color: var(--ink); padding: 12px 4px; font-size: .94rem }
+#choices button:hover { border-color: var(--violet); text-decoration: none }
+#choices button[aria-pressed=true] { border-color: var(--violet); color: white; background: var(--violet) }
+.examples { display: grid; gap: 24px }
+.examples article { background: var(--wash); border: 1px solid var(--edge); border-radius: 17px; padding-bottom: 24px }
+.examples .terminal p { padding: 22px 24px; color: white; font: .96rem/1.7 ui-monospace, monospace }
+.examples code { color: #60e8d0; font: inherit }
+.examples h3 { margin: 24px 24px 10px }
+.examples article > p { margin-inline: 24px }
 .install .split { align-items: start; gap: 9% }
 .install h2 + p, .questions p { margin: 20px 0 }
 aside, blockquote { border-left: 3px solid #6b5bde; padding-left: 18px; margin: 22px 0 }
@@ -93,8 +107,9 @@ summary { cursor: pointer; font-weight: 630 }
 footer { border-top: 1px solid var(--edge); padding: 32px 0; flex-wrap: wrap }
 footer .brand { margin-right: auto; font-size: 1.1rem }
 @media (max-width: 930px) {
-  .split { grid-template-columns: 100%; gap: 44px }
-  .split, .flow, .questions { max-width: 620px }
+  .split, .skills { grid-template-columns: 100%; gap: 44px }
+  .split, .skills, .flow, .questions { max-width: 620px }
+  .skills { gap: 26px }
   h1 { font-size: clamp(2.5rem, 8.8vw, 4.85rem) }
   .intro { max-width: none }
   ol { grid-template-columns: 1fr; gap: 32px }
@@ -103,7 +118,7 @@ footer .brand { margin-right: auto; font-size: 1.1rem }
 }
 @media (max-width: 580px) {
   header { height: 68px }
-  nav a:first-child { display: none }
+  nav a:first-child, nav .repo { display: none }
   .brand { font-size: 1.16rem; gap: 6px }
   .brand img { width: 27px; height: 27px }
   .repo { border: none; padding: 0 }
@@ -114,10 +129,15 @@ footer .brand { margin-right: auto; font-size: 1.1rem }
   .reply h2 { font-size: .86rem }
   pre i { margin: 0 3% }
   .file { padding: 14px }
+  .examples .terminal p { padding: 18px; font-size: .88rem }
+  .examples article > p, .examples h3 { margin-inline: 18px }
+  #choices button { font-size: .86rem }
   footer .brand { width: 100% }
 }
 @media (max-width: 370px) {
   .editor pre { font-size: .68rem }
   .reply small { display: none }
   .brand { font-size: 1rem }
+  nav { gap: 10px; font-size: .8rem }
+  .examples .file { font-size: .78rem; gap: 6px }
 }

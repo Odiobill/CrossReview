@@ -10,6 +10,7 @@ import { zstdDecompressSync } from "node:zlib";
 
 const market = resolve(import.meta.dirname, "..");
 const plugin = "crossreview@crossreview";
+const examples = ["brainstorm", "consensus", "second-opinion"];
 const codex = execFileSync("which", ["codex"], { encoding: "utf8" }).trim();
 const appServer = process.argv.includes("--use-path") ? codex : "/usr/lib/chatgpt/resources/codex";
 const version = JSON.parse(readFileSync(resolve(market, "plugin/.codex-plugin/plugin.json"), "utf8")).version;
@@ -22,7 +23,8 @@ const config = resolve(home, "config.toml");
 const source = resolve(root, "market");
 const installed = resolve(home, "plugins/cache/crossreview/crossreview", version, "hooks");
 const env = { HOME: root, CODEX_HOME: home, PATH: root, SHELL: "/bin/sh" };
-const prompt = "Review the fixture.";
+let prompt;
+let tool;
 let requests = [];
 let state;
 const ready = () => ["trusted", "headless", "reinstalled", "renewed"].includes(state);
@@ -33,7 +35,7 @@ const fixture = createServer(async (req, res) => {
   requests.push(JSON.parse(body));
   const response = { id: "resp_" + requests.length };
   const item = ready() && requests.length === 1
-    ? { type: "function_call", namespace: "mcp__crossreview", name: "review",
+    ? { type: "function_call", namespace: "mcp__crossreview", name: tool,
         arguments: JSON.stringify({ prompt, cwd }), call_id: "test_1" }
     : { type: "message", id: "m1", role: "assistant", content: [{ type: "output_text", text: "done" }] };
   res.writeHead(200, { "content-type": "text/event-stream" });
@@ -46,8 +48,10 @@ const fixture = createServer(async (req, res) => {
   res.end();
 });
 
-async function turn(app) {
+async function turn(app, example) {
   requests = [];
+  tool = example ? "delegate" : "review";
+  prompt = example ? `$crossreview:${example} Should we store our preferences in a file?` : "Review the fixture.";
   const events = resolve(cwd, "events");
   writeFileSync(events, "");
   const args = app ? ["app-server", "--stdio"] : ["exec", "--ephemeral", "--json", prompt];
@@ -55,7 +59,7 @@ async function turn(app) {
   const closed = once(child, "close");
   if (!app) child.stdin.end();
   child.stderr.resume();
-  let hook, packageHook;
+  let hook, packageHook, selected;
   let completed = false;
   const runs = [];
   const send = (method, params, id) => child.stdin.write(JSON.stringify({ method, params, id }) + "\n");
@@ -71,6 +75,12 @@ async function turn(app) {
         send("thread/start", { cwd, ephemeral: true, sandbox: "workspace-write", approvalPolicy: "never" }, 2);
       } else if (id === 2) {
         threadId = result.thread.id;
+        send("skills/list", { cwds: [cwd] }, 6);
+      } else if (id === 6) {
+        const skills = result.data.flatMap(entry => entry.skills).filter(skill => skill.pluginId === plugin);
+        assert.deepEqual(skills.filter(skill => skill.enabled).map(skill => skill.name).sort(),
+          state === "disabled" ? [] : examples.map(name => "crossreview:" + name));
+        selected = skills.find(skill => skill.name === "crossreview:" + example);
         send("hooks/list", { cwds: [cwd] }, 5);
       } else if (id === 5) {
         [packageHook] = result.data.flatMap(entry => entry.hooks).filter(entry => entry.pluginId === plugin);
@@ -79,7 +89,9 @@ async function turn(app) {
         [hook] = result.data.flatMap(entry => entry.hooks).filter(entry => entry.pluginId === plugin);
         if (state === "disabled") assert.equal(hook, undefined);
         else assert.equal(hook?.sourcePath, resolve(installed, "hooks.json"));
-        send("turn/start", { threadId, input: [{ type: "text", text: prompt, text_elements: [] }] }, 4);
+        const input = [{ type: "text", text: prompt, text_elements: [] }];
+        if (selected) input.push({ type: "skill", name: selected.name, path: selected.path });
+        send("turn/start", { threadId, input }, 4);
       } else if (method === "hook/completed") runs.push(params.run);
       else if (method === "turn/completed") {
         assert.equal(params.turn.status, "completed");
@@ -104,11 +116,24 @@ async function turn(app) {
   }
   assert.equal(requests.length, ready() ? 2 : 1);
   const input = JSON.stringify(requests[0].input);
+  for (const name of examples) {
+    const body = readFileSync(resolve(installed, "../skills", name, "SKILL.md"), "utf8");
+    const heading = body.match(/^# .+$/m)[0];
+    assert.equal(input.includes("crossreview:" + name), name === example, "unexpected skill visibility for " + name);
+    assert.equal(input.includes(heading), name === example, "unexpected skill injection for " + name);
+  }
   if (ready()) assert.ok(input.includes(JSON.stringify(rule).slice(1, -1)));
   else assert.ok(!input.includes("Reviewed by Antigravity."));
   assert.equal(JSON.stringify(requests[0].tools).includes("mcp__crossreview"), state !== "disabled");
   if (ready()) {
     const output = requests[1].input.find(item => item.type === "function_call_output" && item.call_id === "test_1");
+    if (example) {
+      // Neither disposable host can approve delegate. agy must never start.
+      assert.match(JSON.stringify(output?.output), /requires approval|interactive approval is unavailable/);
+      assert.equal(readFileSync(events, "utf8"), "");
+      console.log("PASS", app ? "app-server" : "exec", example, "requires approval");
+      return;
+    }
     assert.ok(JSON.stringify(output?.output ?? "").includes("Needs fixes"));
     const calls = readFileSync(events, "utf8").trim().split("\n").map(line => JSON.parse(line));
     assert.deepEqual(calls.filter(call => call.ssh).map(call => call.ssh),
@@ -146,6 +171,11 @@ stream_max_retries = 0
 `);
   execFileSync(codex, ["plugin", "marketplace", "add", source], options);
   execFileSync(codex, ["plugin", "add", plugin], options);
+  for (const name of examples) {
+    const dir = resolve(installed, "../skills", name);
+    assert.ok(readFileSync(resolve(dir, "SKILL.md"), "utf8").includes("name: " + name));
+    assert.match(readFileSync(resolve(dir, "agents/openai.yaml"), "utf8"), /allow_implicit_invocation: false/);
+  }
   for (state of ["untrusted", "trusted", "headless", "reinstalled", "changed", "renewed", "disabled"]) {
     if (state === "headless") env.CROSSREVIEW_AGY_FILE_AUTH = "1";
     else delete env.CROSSREVIEW_AGY_FILE_AUTH;
@@ -158,6 +188,12 @@ stream_max_retries = 0
     }
     const { hook, packageHook } = await turn(true);
     await turn(false);
+    if (state === "trusted") {
+      for (const example of examples) {
+        await turn(true, example);
+        await turn(false, example);
+      }
+    }
     if (state === "untrusted") {
       // Reproduce an existing installation with only command-level approval.
       assert.equal(hook.trustStatus, "untrusted");

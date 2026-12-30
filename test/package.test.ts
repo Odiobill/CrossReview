@@ -18,7 +18,7 @@ test("local marketplace resolves the bundled server and preapproves only review"
   assert.equal(plugin.policy.authentication, "ON_USE");
   const manifest = json(resolve(root, ".codex-plugin/plugin.json"));
   assert.equal(manifest.name, plugin.name);
-  assert.equal(manifest.version, "0.2.2");
+  assert.equal(manifest.version, "0.3.0");
   const npm = json(resolve(root, "../package.json"));
   assert.equal(npm.name, manifest.name);
   assert.equal(npm.version, manifest.version);
@@ -93,4 +93,29 @@ test("mixed outcomes use separate first-line notices in the final answer", () =>
   assert.match(rule, /^Reviewed by Antigravity\.$/mu);
   assert.match(rule, /^Antigravity quota exhausted, reviewed natively by Codex\.$/mu);
   assert.doesNotMatch(rule, /begin every summary/iu);
+});
+
+test("startup separates explicitly authorized tasks from automatic review routing", () => {
+  const rule = startupRule();
+  assert.match(rule, /crossreview\.delegate\(prompt, cwd\)/u);
+  assert.match(rule, /explicit.*user.*explicit.*skill/iu);
+  assert.match(rule, /mention.*(never|no |do not|does not)/iu);
+  assert.match(rule, /task.*quota.*(stop|report).*no native/iu);
+});
+
+test("the marketplace ships all three delegation examples for explicit invocation only", () => {
+  const manifest = json(resolve(root, ".codex-plugin/plugin.json"));
+  assert.equal(manifest.skills, "./skills/");
+  for (const name of ["brainstorm", "consensus", "second-opinion"]) {
+    const dir = resolve(root, manifest.skills, name);
+    const policy = readFileSync(resolve(dir, "agents/openai.yaml"), "utf8");
+    assert.match(policy, /^policy:\n  allow_implicit_invocation: false$/m);
+    const skill = readFileSync(resolve(dir, "SKILL.md"), "utf8");
+    assert.ok(skill.startsWith("---\nname: " + name + "\n"));
+    assert.match(skill, /crossreview\.delegate/);
+    if (name === "consensus") assert.match(skill, /at most three/i);
+  }
+  const link = "docs/releases/" + manifest.version + ".md";
+  assert.ok(readFileSync(resolve(root, "../README.md"), "utf8").includes("(" + link + ")"));
+  assert.ok(statSync(resolve(root, "..", link)).isFile());
 });

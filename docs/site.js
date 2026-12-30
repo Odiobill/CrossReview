@@ -15,19 +15,47 @@ toggle.addEventListener("click", () => {
   toggle.textContent = fixed ? "← Back to review" : "Show the fix →";
 });
 
-const copy = byId("copy");
-const commands = byId("commands");
-if (navigator.clipboard?.writeText) {
+function enableCopy(copy, source) {
+  if (!navigator.clipboard?.writeText) return;
+  const label = copy.textContent;
+  let reset;
   copy.hidden = false;
   copy.addEventListener("click", async () => {
     try {
-      await navigator.clipboard.writeText(commands.textContent);
+      await navigator.clipboard.writeText(source.textContent);
       copy.textContent = "Copied!";
     } catch {
-      const selection = window.getSelection();
-      selection.selectAllChildren(commands);
+      window.getSelection().selectAllChildren(source);
       copy.textContent = "Select and copy";
     }
-    setTimeout(() => { copy.textContent = "Copy commands"; }, 2500);
+    clearTimeout(reset);
+    reset = setTimeout(() => { copy.textContent = label; }, 2500);
   });
 }
+enableCopy(byId("copy"), byId("commands"));
+
+// Keep every example readable when JavaScript is unavailable.
+const choices = byId("choices");
+const examples = document.querySelectorAll(".examples article");
+examples.forEach((example, index) => {
+  const title = example.querySelector(".file");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = title.lastChild.textContent.trim();
+  button.setAttribute("aria-controls", example.id);
+  button.setAttribute("aria-pressed", index === 0);
+  example.hidden = index !== 0;
+  button.addEventListener("click", () => {
+    for (const choice of choices.children) choice.setAttribute("aria-pressed", choice === button);
+    for (const panel of examples) panel.hidden = panel !== example;
+  });
+  choices.append(button);
+
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.textContent = "Copy prompt";
+  copy.hidden = true;
+  title.append(copy);
+  enableCopy(copy, example.querySelector(".terminal p"));
+});
+choices.hidden = false;

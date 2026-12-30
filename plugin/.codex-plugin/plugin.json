@@ -1,7 +1,7 @@
 {
   "name": "crossreview",
-  "version": "0.2.2",
-  "description": "Send independent reviews of code, plans and designs to Antigravity from Codex Desktop or CLI on Linux.",
+  "version": "0.3.0",
+  "description": "Send independent reviews and explicitly delegated tasks to Antigravity from Codex Desktop or CLI on Linux.",
   "author": {
     "name": "Odiobill",
     "url": "https://github.com/Odiobill"
@@ -9,11 +9,11 @@
   "homepage": "https://odiobill.github.io/CrossReview/",
   "repository": "https://github.com/Odiobill/CrossReview",
   "license": "MIT",
-  "keywords": ["code-review", "codex", "antigravity", "git-worktree", "mcp", "linux"],
+  "keywords": ["code-review", "delegation", "codex", "antigravity", "git-worktree", "mcp", "linux"],
   "interface": {
     "displayName": "CrossReview",
-    "shortDescription": "Independent Antigravity reviews for Codex",
-    "longDescription": "When you or your workflow request a separate reviewer, Antigravity checks the change in your Git worktree. Codex handles fixes and inline checks. Requires Linux, Node.js 24, Git and a signed-in agy CLI. Use only with trusted repositories. Codex allows the review tool to run automatically. Antigravity can read files, run commands and edit without prompting.",
+    "shortDescription": "Antigravity reviews and tasks for Codex",
+    "longDescription": "When you or your workflow request a separate reviewer, Antigravity checks the change in your Git worktree. For other tasks, explicitly ask Codex to delegate or invoke Brainstorm, Second Opinion or Consensus. Requires Linux, Node.js 24, Git and a signed-in agy CLI. Use only with trusted repositories. Only review is preapproved by the plugin. Antigravity can read files, run commands and edit without prompting.",
     "developerName": "Odiobill",
     "category": "Developer Tools",
     "capabilities": ["Interactive", "Read", "Write"],
@@ -32,6 +32,7 @@
     "logo": "./assets/crossreview.svg",
     "logoDark": "./assets/crossreview-dark.svg"
   },
+  "skills": "./skills/",
   "mcpServers": "./.mcp.json",
   "hooks": "./hooks/hooks.json"
 }

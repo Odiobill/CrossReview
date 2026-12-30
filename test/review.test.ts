@@ -201,3 +201,28 @@ test("an invalid update for another session cannot invalidate this report", asyn
   assert.equal((await review(input)).status, "ok");
   reaped(input);
 });
+
+test("tasks preserve the linked checkout and prompt without adopting the reviewer role", async t => {
+  const make = fixture(t);
+  const { delegate } = await import("../src/review.ts");
+  const sessions = new Set<string>();
+  const markers = new Set<string>();
+  for (const mode of ["success", "delay"]) {
+    const input = { ...make(mode), prompt: "  Explain the review workflow.\n" };
+    assert.deepEqual(await delegate(input), { status: "ok", agent: "antigravity", output: "Needs fixes" });
+    const [launch, , session, request] = reaped(input);
+    assert.equal(launch.cwd, input.cwd);
+    assert.deepEqual(session.params, { cwd: input.cwd, mcpServers: [] });
+    const text = request.params.prompt[0].text;
+    assert.ok(text.startsWith(input.prompt + "\n\n"));
+    const suffix = text.slice(input.prompt.length);
+    assert.match(suffix, /perform the task yourself.*do not delegate/iu);
+    assert.doesNotMatch(suffix, /\breview|verdict/iu);
+    const marker = suffix.split("\n").at(-1);
+    assert.match(marker, /^CROSSREVIEW_DONE_[\da-f-]{36}$/);
+    markers.add(marker);
+    sessions.add(request.params.sessionId);
+  }
+  assert.equal(markers.size, 2);
+  assert.equal(sessions.size, 2);
+});

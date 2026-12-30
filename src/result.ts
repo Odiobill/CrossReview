@@ -1,3 +1,10 @@
+export type Operation = "review" | "delegate";
+
+export type TaskResult =
+  | { status: "ok", agent: "antigravity", output: string }
+  | { status: "quota_exhausted", agent: "antigravity", detail: string }
+  | { status: "error", detail: string };
+
 export type ReviewResult =
   | { status: "ok", reviewer: "antigravity", review: string }
   | { status: "quota_exhausted", reviewer: "antigravity", detail: string }
@@ -5,10 +12,13 @@ export type ReviewResult =
 
 const quotaWarning = "⚠ RESOURCE_EXHAUSTED (code 429): Individual quota reached.";
 
-export function withMarker(prompt: string, marker: string): string {
-  return prompt + "\n\nTransport instruction: You are the assigned reviewer. " +
-    "Perform the review yourself. Do not delegate or spawn another reviewer. " +
-    "After the complete report, including a negative verdict, " +
+export function withMarker(prompt: string, marker: string, kind: Operation): string {
+  const instruction = kind === "review"
+    ? "You are the assigned reviewer. Perform the review yourself. Do not delegate or spawn another reviewer. " +
+      "After the complete report, including a negative verdict, "
+    : "Perform the task yourself. Do not delegate or spawn another agent. " +
+      "After your complete response, including any limitations or failures, ";
+  return prompt + "\n\nTransport instruction: " + instruction +
     "print the following marker exactly once on its own final line.\n" + marker;
 }
 
@@ -28,9 +38,10 @@ function insideFence(report: string): boolean {
   return fence !== "";
 }
 
-export function classify(text: string, stopReason: string, marker: string): ReviewResult {
+export function classify(text: string, stopReason: string, marker: string, kind: Operation): TaskResult {
+  const subject = kind === "review" ? "review" : "task";
   if (stopReason !== "end_turn") {
-    return { status: "error", detail: "Antigravity stopped before completing the review." };
+    return { status: "error", detail: `Antigravity stopped before completing the ${subject}.` };
   }
 
   const output = text.trimEnd();
@@ -38,13 +49,13 @@ export function classify(text: string, stopReason: string, marker: string): Revi
   const lastLine = output.slice(boundary);
   const preceding = output.slice(0, boundary);
   if (lastLine.startsWith(quotaWarning) && !insideFence(preceding)) {
-    return { status: "quota_exhausted", reviewer: "antigravity", detail: quotaWarning };
+    return { status: "quota_exhausted", agent: "antigravity", detail: quotaWarning };
   }
 
-  const review = preceding.trimEnd();
-  if (lastLine === marker && review && !review.includes(marker)) {
-    return { status: "ok", reviewer: "antigravity", review };
+  const body = preceding.trimEnd();
+  if (lastLine === marker && body && !body.includes(marker)) {
+    return { status: "ok", agent: "antigravity", output: body };
   }
 
-  return { status: "error", detail: "Antigravity returned an incomplete review or invalid completion marker." };
+  return { status: "error", detail: `Antigravity returned an incomplete ${subject} or invalid completion marker.` };
 }

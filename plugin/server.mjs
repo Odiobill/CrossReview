@@ -34330,7 +34330,7 @@ var Protocol = class {
       if (abortController.signal.aborted) {
         return;
       }
-      const response = {
+      const response2 = {
         result,
         jsonrpc: "2.0",
         id: request.id
@@ -34338,11 +34338,11 @@ var Protocol = class {
       if (relatedTaskId && this._taskMessageQueue) {
         await this._enqueueTaskMessage(relatedTaskId, {
           type: "response",
-          message: response,
+          message: response2,
           timestamp: Date.now()
         }, capturedTransport?.sessionId);
       } else {
-        await capturedTransport?.send(response);
+        await capturedTransport?.send(response2);
       }
     }, async (error63) => {
       if (abortController.signal.aborted) {
@@ -34395,29 +34395,29 @@ var Protocol = class {
     }
     handler(params);
   }
-  _onresponse(response) {
-    const messageId = Number(response.id);
+  _onresponse(response2) {
+    const messageId = Number(response2.id);
     const resolver = this._requestResolvers.get(messageId);
     if (resolver) {
       this._requestResolvers.delete(messageId);
-      if (isJSONRPCResultResponse(response)) {
-        resolver(response);
+      if (isJSONRPCResultResponse(response2)) {
+        resolver(response2);
       } else {
-        const error63 = new McpError(response.error.code, response.error.message, response.error.data);
+        const error63 = new McpError(response2.error.code, response2.error.message, response2.error.data);
         resolver(error63);
       }
       return;
     }
     const handler = this._responseHandlers.get(messageId);
     if (handler === void 0) {
-      this._onerror(new Error(`Received a response for an unknown message ID: ${JSON.stringify(response)}`));
+      this._onerror(new Error(`Received a response for an unknown message ID: ${JSON.stringify(response2)}`));
       return;
     }
     this._responseHandlers.delete(messageId);
     this._cleanupTimeout(messageId);
     let isTaskResponse = false;
-    if (isJSONRPCResultResponse(response) && response.result && typeof response.result === "object") {
-      const result = response.result;
+    if (isJSONRPCResultResponse(response2) && response2.result && typeof response2.result === "object") {
+      const result = response2.result;
       if (result.task && typeof result.task === "object") {
         const task = result.task;
         if (typeof task.taskId === "string") {
@@ -34429,10 +34429,10 @@ var Protocol = class {
     if (!isTaskResponse) {
       this._progressHandlers.delete(messageId);
     }
-    if (isJSONRPCResultResponse(response)) {
-      handler(response);
+    if (isJSONRPCResultResponse(response2)) {
+      handler(response2);
     } else {
-      const error63 = McpError.fromError(response.error.code, response.error.message, response.error.data);
+      const error63 = McpError.fromError(response2.error.code, response2.error.message, response2.error.data);
       handler(error63);
     }
   }
@@ -34604,15 +34604,15 @@ var Protocol = class {
         const error63 = reason instanceof McpError ? reason : new McpError(ErrorCode.RequestTimeout, String(reason));
         reject(error63);
       };
-      this._responseHandlers.set(messageId, (response) => {
+      this._responseHandlers.set(messageId, (response2) => {
         if (options?.signal?.aborted) {
           return;
         }
-        if (response instanceof Error) {
-          return reject(response);
+        if (response2 instanceof Error) {
+          return reject(response2);
         }
         try {
-          const parseResult = safeParse2(resultSchema, response.result);
+          const parseResult = safeParse2(resultSchema, response2.result);
           if (!parseResult.success) {
             reject(parseResult.error);
           } else {
@@ -34630,10 +34630,10 @@ var Protocol = class {
       this._setupTimeout(messageId, timeout, options?.maxTotalTimeout, timeoutHandler, options?.resetTimeoutOnProgress ?? false);
       const relatedTaskId = relatedTask?.taskId;
       if (relatedTaskId) {
-        const responseResolver = (response) => {
+        const responseResolver = (response2) => {
           const handler = this._responseHandlers.get(messageId);
           if (handler) {
-            handler(response);
+            handler(response2);
           } else {
             this._onerror(new Error(`Response handler missing for side-channeled request ${messageId}`));
           }
@@ -36353,12 +36353,12 @@ var McpServer = class {
     }
     return registeredPrompt;
   }
-  _createRegisteredTool(name, title, description, inputSchema, outputSchema, annotations, execution, _meta, handler) {
+  _createRegisteredTool(name, title, description, inputSchema2, outputSchema, annotations, execution, _meta, handler) {
     validateAndWarnToolName(name);
     const registeredTool = {
       title,
       description,
-      inputSchema: getZodSchemaObject(inputSchema),
+      inputSchema: getZodSchemaObject(inputSchema2),
       outputSchema: getZodSchemaObject(outputSchema),
       annotations,
       execution,
@@ -36409,7 +36409,7 @@ var McpServer = class {
       throw new Error(`Tool ${name} is already registered`);
     }
     let description;
-    let inputSchema;
+    let inputSchema2;
     let outputSchema;
     let annotations;
     if (typeof rest[0] === "string") {
@@ -36418,7 +36418,7 @@ var McpServer = class {
     if (rest.length > 1) {
       const firstArg = rest[0];
       if (isZodRawShapeCompat(firstArg)) {
-        inputSchema = rest.shift();
+        inputSchema2 = rest.shift();
         if (rest.length > 1 && typeof rest[0] === "object" && rest[0] !== null && !isZodRawShapeCompat(rest[0])) {
           annotations = rest.shift();
         }
@@ -36430,7 +36430,7 @@ var McpServer = class {
       }
     }
     const callback = rest[0];
-    return this._createRegisteredTool(name, void 0, description, inputSchema, outputSchema, annotations, { taskSupport: "forbidden" }, void 0, callback);
+    return this._createRegisteredTool(name, void 0, description, inputSchema2, outputSchema, annotations, { taskSupport: "forbidden" }, void 0, callback);
   }
   /**
    * Registers a tool with a config object and callback.
@@ -36439,8 +36439,8 @@ var McpServer = class {
     if (this._registeredTools[name]) {
       throw new Error(`Tool ${name} is already registered`);
     }
-    const { title, description, inputSchema, outputSchema, annotations, _meta } = config2;
-    return this._createRegisteredTool(name, title, description, inputSchema, outputSchema, annotations, { taskSupport: "forbidden" }, _meta, cb);
+    const { title, description, inputSchema: inputSchema2, outputSchema, annotations, _meta } = config2;
+    return this._createRegisteredTool(name, title, description, inputSchema2, outputSchema, annotations, { taskSupport: "forbidden" }, _meta, cb);
   }
   prompt(name, ...rest) {
     if (this._registeredPrompts[name]) {
@@ -36701,8 +36701,8 @@ var StdioServerTransport = class {
 // plugin/.codex-plugin/plugin.json
 var plugin_default = {
   name: "crossreview",
-  version: "0.2.2",
-  description: "Send independent reviews of code, plans and designs to Antigravity from Codex Desktop or CLI on Linux.",
+  version: "0.3.0",
+  description: "Send independent reviews and explicitly delegated tasks to Antigravity from Codex Desktop or CLI on Linux.",
   author: {
     name: "Odiobill",
     url: "https://github.com/Odiobill"
@@ -36710,11 +36710,11 @@ var plugin_default = {
   homepage: "https://odiobill.github.io/CrossReview/",
   repository: "https://github.com/Odiobill/CrossReview",
   license: "MIT",
-  keywords: ["code-review", "codex", "antigravity", "git-worktree", "mcp", "linux"],
+  keywords: ["code-review", "delegation", "codex", "antigravity", "git-worktree", "mcp", "linux"],
   interface: {
     displayName: "CrossReview",
-    shortDescription: "Independent Antigravity reviews for Codex",
-    longDescription: "When you or your workflow request a separate reviewer, Antigravity checks the change in your Git worktree. Codex handles fixes and inline checks. Requires Linux, Node.js 24, Git and a signed-in agy CLI. Use only with trusted repositories. Codex allows the review tool to run automatically. Antigravity can read files, run commands and edit without prompting.",
+    shortDescription: "Antigravity reviews and tasks for Codex",
+    longDescription: "When you or your workflow request a separate reviewer, Antigravity checks the change in your Git worktree. For other tasks, explicitly ask Codex to delegate or invoke Brainstorm, Second Opinion or Consensus. Requires Linux, Node.js 24, Git and a signed-in agy CLI. Use only with trusted repositories. Only review is preapproved by the plugin. Antigravity can read files, run commands and edit without prompting.",
     developerName: "Odiobill",
     category: "Developer Tools",
     capabilities: ["Interactive", "Read", "Write"],
@@ -36733,11 +36733,12 @@ var plugin_default = {
     logo: "./assets/crossreview.svg",
     logoDark: "./assets/crossreview-dark.svg"
   },
+  skills: "./skills/",
   mcpServers: "./.mcp.json",
   hooks: "./hooks/hooks.json"
 };
 
-// src/review.ts
+// src/execute.ts
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
@@ -36748,11 +36749,11 @@ import { setTimeout as delay } from "node:timers/promises";
 
 // node_modules/@agentclientprotocol/sdk/dist/core/jsonrpc.js
 var CANCEL_REQUEST_METHOD = "$/cancel_request";
-function treatSessionNotFoundAsSuccess(method, response, success2) {
+function treatSessionNotFoundAsSuccess(method, response2, success2) {
   if (method !== "session/close" && method !== "session/delete") {
-    return response;
+    return response2;
   }
-  return response.catch((error63) => {
+  return response2.catch((error63) => {
     if (error63 instanceof RequestError && error63.code === -32002) {
       return success2();
     }
@@ -36941,8 +36942,8 @@ var RequestResponder = class {
   /**
    * Sends a successful JSON-RPC response.
    */
-  respond(response) {
-    return this.respondWithResult({ result: response ?? null });
+  respond(response2) {
+    return this.respondWithResult({ result: response2 ?? null });
   }
   /**
    * Sends an error JSON-RPC response.
@@ -37182,7 +37183,7 @@ var Connection = class {
     const id = this.nextRequestId++;
     let cancel = () => {
     };
-    const response = new Promise((resolve, reject) => {
+    const response2 = new Promise((resolve, reject) => {
       const pendingResponse = {
         resolve: (value) => {
           try {
@@ -37214,11 +37215,11 @@ var Connection = class {
       };
       this.pendingResponses.set(id, pendingResponse);
     });
-    response.catch(() => {
+    response2.catch(() => {
     });
     return {
       message: { jsonrpc: "2.0", id, method, params },
-      response,
+      response: response2,
       cancel: () => cancel()
     };
   }
@@ -37386,12 +37387,12 @@ var Connection = class {
       if (current.kind === "request" && !current.responder.responded) {
         await current.responder.respondWithResult(errorToRequestResult(error63, current.responder.signal));
       } else {
-        const response = errorToResult(error63);
-        if ("error" in response) {
+        const response2 = errorToResult(error63);
+        if ("error" in response2) {
           console.error("Error handling notification", {
             method: message.method,
-            code: response.error.code,
-            message: response.error.message
+            code: response2.error.code,
+            message: response2.error.message
           });
         }
       }
@@ -37407,12 +37408,12 @@ var Connection = class {
         }
       };
       const responder = new RequestResponder(message.id, (result) => {
-        const response = {
+        const response2 = {
           jsonrpc: "2.0",
           id: nullIdResponders.has(responder) ? null : message.id,
           ...result
         };
-        return this.sendMessage(response);
+        return this.sendMessage(response2);
       }, abortController.signal, finishRequest);
       return {
         kind: "request",
@@ -37430,24 +37431,24 @@ var Connection = class {
       raw: message
     };
   }
-  handleResponse(response) {
-    const pendingResponse = this.pendingResponses.get(response.id);
+  handleResponse(response2) {
+    const pendingResponse = this.pendingResponses.get(response2.id);
     if (pendingResponse) {
-      this.pendingResponses.delete(response.id);
+      this.pendingResponses.delete(response2.id);
       pendingResponse.cleanup?.();
       if (pendingResponse.abandoned) {
         return;
       }
-      if (!isResponseMessage(response)) {
-        pendingResponse.reject(RequestError.invalidRequest(response));
-      } else if ("result" in response) {
-        pendingResponse.resolve(response.result);
+      if (!isResponseMessage(response2)) {
+        pendingResponse.reject(RequestError.invalidRequest(response2));
+      } else if ("result" in response2) {
+        pendingResponse.resolve(response2.result);
       } else {
-        const { code, message, data } = response.error;
+        const { code, message, data } = response2.error;
         pendingResponse.reject(new RequestError(code, message, data));
       }
     } else {
-      console.error("Got response to unknown request", response.id);
+      console.error("Got response to unknown request", response2.id);
     }
   }
   handleProtocolNotification(message) {
@@ -39559,8 +39560,8 @@ function sharedParamsParser(parser) {
 function registerAppRequest(builder, spec, context, handler, serializeResponse, lifecycle) {
   const handle = async (params, responder, cx, method) => {
     try {
-      const response = await handler(context(params, cx, responder.signal, responder.id, method));
-      const sentResponse = serializeResponse ? serializeResponse(response) : response;
+      const response2 = await handler(context(params, cx, responder.signal, responder.id, method));
+      const sentResponse = serializeResponse ? serializeResponse(response2) : response2;
       lifecycle?.beforeResponse(params, sentResponse, cx);
       await responder.respond(sentResponse);
     } catch (error63) {
@@ -39624,8 +39625,8 @@ function agentInitializationGate(enabled) {
     describe: () => "agent-initialization"
   };
 }
-function emptyObjectResponse(response) {
-  return response ?? {};
+function emptyObjectResponse(response2) {
+  return response2 ?? {};
 }
 function isStream(value) {
   return typeof value === "object" && value !== null && "readable" in value && "writable" in value;
@@ -39699,8 +39700,8 @@ var AgentContext = class _AgentContext extends AcpContext {
    * Use `await using` or call `release()` when finished.
    */
   async createTerminal(params, options) {
-    const response = await this.request(CLIENT_METHODS.terminal_create, params, options);
-    return TerminalHandle.create(response.terminalId, params.sessionId, this.connectionContext);
+    const response2 = await this.request(CLIENT_METHODS.terminal_create, params, options);
+    return TerminalHandle.create(response2.terminalId, params.sessionId, this.connectionContext);
   }
   request(method, params, options) {
     const spec = clientRequestSpecsByMethod[method];
@@ -39720,7 +39721,7 @@ var ClientContext = class _ClientContext extends AcpContext {
   }
   /** @internal */
   [startActiveSession](params, options) {
-    return this.sendRequest(AGENT_METHODS.session_new, params, (response) => this.attachSession(response), options);
+    return this.sendRequest(AGENT_METHODS.session_new, params, (response2) => this.attachSession(response2), options);
   }
   buildSession(cwdOrRequest) {
     if (typeof cwdOrRequest === "string") {
@@ -39734,7 +39735,7 @@ var ClientContext = class _ClientContext extends AcpContext {
   /**
    * Builds active-session helpers around a `session/new` response.
    */
-  attachSession(response) {
+  attachSession(response2) {
     const updates = new AsyncQueue();
     const closeSignal = this.connectionContext.signal;
     const failUpdatesOnClose = () => {
@@ -39745,11 +39746,11 @@ var ClientContext = class _ClientContext extends AcpContext {
     } else {
       closeSignal.addEventListener("abort", failUpdatesOnClose);
     }
-    const sessionRegistration = sessionUpdateRouter(this.connectionContext).attach(response, updates);
+    const sessionRegistration = sessionUpdateRouter(this.connectionContext).attach(response2, updates);
     const closeRegistration = new HandlerRegistration(() => {
       closeSignal.removeEventListener("abort", failUpdatesOnClose);
     });
-    return ActiveSession.create(this, response, updates, [
+    return ActiveSession.create(this, response2, updates, [
       sessionRegistration,
       closeRegistration
     ]);
@@ -39991,11 +39992,11 @@ var ActiveSession = class _ActiveSession {
    */
   prompt(prompt, options) {
     this.updates.clearErrors();
-    const response = this.cx.request(AGENT_METHODS.session_prompt, {
+    const response2 = this.cx.request(AGENT_METHODS.session_prompt, {
       sessionId: this.sessionId,
       prompt: this.promptBlocks(prompt)
     }, options);
-    void response.then((value) => {
+    void response2.then((value) => {
       this.updates.enqueue({
         kind: "stop",
         response: value,
@@ -40004,7 +40005,7 @@ var ActiveSession = class _ActiveSession {
     }, (error63) => {
       this.updates.reject(error63);
     });
-    return response;
+    return response2;
   }
   /**
    * Reads the next update or stop message for this session.
@@ -40085,7 +40086,7 @@ var agentRequestSpecs = {
   loadSession: requestSpec(AGENT_METHODS.session_load, zLoadSessionRequest, emptyObjectResponse),
   listSessions: requestSpec(AGENT_METHODS.session_list, zListSessionsRequest),
   deleteSession: requestSpec(AGENT_METHODS.session_delete, zDeleteSessionRequest, emptyObjectResponse),
-  sessionOptions: requestSpec(AGENT_METHODS.session_options, zSessionOptionsRequest, (response) => zSessionOptionsResponse.parse(response)),
+  sessionOptions: requestSpec(AGENT_METHODS.session_options, zSessionOptionsRequest, (response2) => zSessionOptionsResponse.parse(response2)),
   setSessionTitle: requestSpec(AGENT_METHODS.session_set_title, zSetSessionTitleRequest),
   resumeSession: requestSpec(AGENT_METHODS.session_resume, zResumeSessionRequest),
   closeSession: requestSpec(AGENT_METHODS.session_close, zCloseSessionRequest, emptyObjectResponse),
@@ -40093,7 +40094,7 @@ var agentRequestSpecs = {
   setSessionConfigOption: requestSpec(AGENT_METHODS.session_set_config_option, zSetSessionConfigOptionRequest),
   authenticate: requestSpec(AGENT_METHODS.authenticate, zAuthenticateRequest, emptyObjectResponse),
   logout: requestSpec(AGENT_METHODS.logout, zLogoutRequest, emptyObjectResponse),
-  authStatus: requestSpec(AGENT_METHODS.auth_status, zAuthStatusRequest, (response) => zAuthStatusResponse.parse(response)),
+  authStatus: requestSpec(AGENT_METHODS.auth_status, zAuthStatusRequest, (response2) => zAuthStatusResponse.parse(response2)),
   prompt: requestSpec(AGENT_METHODS.session_prompt, zPromptRequest)
 };
 var agentNotificationSpecs = {
@@ -40174,14 +40175,14 @@ var SessionUpdateRouter = class {
     }
     return Handled.no(message);
   }
-  attach(response, updates) {
-    const sessions = this.activeSessions.get(response.sessionId) ?? /* @__PURE__ */ new Set();
+  attach(response2, updates) {
+    const sessions = this.activeSessions.get(response2.sessionId) ?? /* @__PURE__ */ new Set();
     sessions.add(updates);
-    this.activeSessions.set(response.sessionId, sessions);
+    this.activeSessions.set(response2.sessionId, sessions);
     return new HandlerRegistration(() => {
       sessions.delete(updates);
       if (sessions.size === 0) {
-        this.activeSessions.delete(response.sessionId);
+        this.activeSessions.delete(response2.sessionId);
       }
     });
   }
@@ -40548,8 +40549,9 @@ function ndJsonStream2(output2, input2, options) {
 
 // src/result.ts
 var quotaWarning = "\u26A0 RESOURCE_EXHAUSTED (code 429): Individual quota reached.";
-function withMarker(prompt, marker) {
-  return prompt + "\n\nTransport instruction: You are the assigned reviewer. Perform the review yourself. Do not delegate or spawn another reviewer. After the complete report, including a negative verdict, print the following marker exactly once on its own final line.\n" + marker;
+function withMarker(prompt, marker, kind) {
+  const instruction = kind === "review" ? "You are the assigned reviewer. Perform the review yourself. Do not delegate or spawn another reviewer. After the complete report, including a negative verdict, " : "Perform the task yourself. Do not delegate or spawn another agent. After your complete response, including any limitations or failures, ";
+  return prompt + "\n\nTransport instruction: " + instruction + "print the following marker exactly once on its own final line.\n" + marker;
 }
 function insideFence(report) {
   let fence = "";
@@ -40565,25 +40567,26 @@ function insideFence(report) {
   }
   return fence !== "";
 }
-function classify(text, stopReason, marker) {
+function classify(text, stopReason, marker, kind) {
+  const subject = kind === "review" ? "review" : "task";
   if (stopReason !== "end_turn") {
-    return { status: "error", detail: "Antigravity stopped before completing the review." };
+    return { status: "error", detail: `Antigravity stopped before completing the ${subject}.` };
   }
   const output2 = text.trimEnd();
   const boundary = output2.lastIndexOf("\n") + 1;
   const lastLine = output2.slice(boundary);
   const preceding = output2.slice(0, boundary);
   if (lastLine.startsWith(quotaWarning) && !insideFence(preceding)) {
-    return { status: "quota_exhausted", reviewer: "antigravity", detail: quotaWarning };
+    return { status: "quota_exhausted", agent: "antigravity", detail: quotaWarning };
   }
-  const review2 = preceding.trimEnd();
-  if (lastLine === marker && review2 && !review2.includes(marker)) {
-    return { status: "ok", reviewer: "antigravity", review: review2 };
+  const body = preceding.trimEnd();
+  if (lastLine === marker && body && !body.includes(marker)) {
+    return { status: "ok", agent: "antigravity", output: body };
   }
-  return { status: "error", detail: "Antigravity returned an incomplete review or invalid completion marker." };
+  return { status: "error", detail: `Antigravity returned an incomplete ${subject} or invalid completion marker.` };
 }
 
-// src/review.ts
+// src/execute.ts
 function error62(detail) {
   return { status: "error", detail };
 }
@@ -40614,15 +40617,17 @@ async function cleanup(child, connection) {
   }
   throw new Error("Process group survived cleanup");
 }
-async function review(input2, signal) {
-  if (typeof input2?.prompt !== "string" || !input2.prompt.trim()) return error62("Missing review prompt.");
+async function execute(kind, input2, signal) {
+  const subject = kind === "review" ? "review" : "task";
+  const label = kind === "review" ? "Review" : "Task";
+  if (typeof input2?.prompt !== "string" || !input2.prompt.trim()) return error62(`Missing ${subject} prompt.`);
   const { cwd, prompt } = input2;
-  if (typeof cwd !== "string" || !isAbsolute(cwd)) return error62("Expected an absolute review directory.");
+  if (typeof cwd !== "string" || !isAbsolute(cwd)) return error62(`Expected an absolute ${subject} directory.`);
   const seconds = process.env.CROSSREVIEW_TIMEOUT_SEC ?? "1800";
   if (!/^[1-9]\d*$/.test(seconds) || Number(seconds) > 1800) {
     return error62("CROSSREVIEW_TIMEOUT_SEC must be an integer from 1 to 1800.");
   }
-  if (signal?.aborted) return error62("Review cancelled.");
+  if (signal?.aborted) return error62(`${label} cancelled.`);
   const { CROSSREVIEW_AGY_FILE_AUTH: fileAuth, ...env } = process.env;
   for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"]) {
     delete env[key];
@@ -40640,10 +40645,10 @@ async function review(input2, signal) {
     });
     if (stdout !== realpathSync.native(cwd) + "\n") return error62("Expected a Git worktree root.");
   } catch {
-    return error62(signal?.aborted ? "Review cancelled." : "Could not verify Git worktree root.");
+    return error62(signal?.aborted ? `${label} cancelled.` : "Could not verify Git worktree root.");
   }
-  if (signal?.aborted) return error62("Review cancelled.");
-  if (performance.now() >= deadline) return error62("Review timed out.");
+  if (signal?.aborted) return error62(`${label} cancelled.`);
+  if (performance.now() >= deadline) return error62(`${label} timed out.`);
   let connection;
   let child;
   let failure2;
@@ -40651,8 +40656,8 @@ async function review(input2, signal) {
     failure2 ??= error62(detail);
     connection?.close();
   }
-  const cancel = () => fail("Review cancelled.");
-  const timeout = setTimeout(() => fail("Review timed out."), deadline - performance.now());
+  const cancel = () => fail(`${label} cancelled.`);
+  const timeout = setTimeout(() => fail(`${label} timed out.`), deadline - performance.now());
   signal?.addEventListener("abort", cancel, { once: true });
   let stage = "launch";
   let result;
@@ -40660,7 +40665,7 @@ async function review(input2, signal) {
     if (fileAuth === "1") env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "true";
     child = spawn("agy", ["acp", "--dangerously-skip-permissions"], { cwd, env, detached: true });
     child.once("error", () => fail("Could not launch agy."));
-    child.once("exit", () => fail("Antigravity exited during review."));
+    child.once("exit", () => fail(`Antigravity exited during ${subject}.`));
     child.stderr.resume();
     const disconnected = () => fail("Antigravity transport failed.");
     for (const stream2 of [child.stdin, child.stdout, child.stderr]) stream2.on("error", disconnected);
@@ -40704,11 +40709,11 @@ async function review(input2, signal) {
     ({ sessionId } = await agent.request("session/new", { cwd, mcpServers: [] }));
     stage = "prompt";
     const marker = "CROSSREVIEW_DONE_" + randomUUID();
-    const response = await agent.request("session/prompt", {
+    const response2 = await agent.request("session/prompt", {
       sessionId,
-      prompt: [{ type: "text", text: withMarker(prompt, marker) }]
+      prompt: [{ type: "text", text: withMarker(prompt, marker, kind) }]
     });
-    result = pendingUpdates === 0 ? classify(text, response.stopReason, marker) : error62("Invalid Antigravity session update.");
+    result = pendingUpdates === 0 ? classify(text, response2.stopReason, marker, kind) : error62("Invalid Antigravity session update.");
   } catch (cause) {
     result = cause instanceof RequestError && cause.code === -32e3 ? error62("Antigravity authentication required.") : error62(`Antigravity ${stage} failed.`);
   } finally {
@@ -40718,25 +40723,46 @@ async function review(input2, signal) {
   const outcome = failure2 ?? result;
   try {
     if (child) await cleanup(child, connection);
-    return signal?.aborted ? error62("Review cancelled.") : outcome;
+    return signal?.aborted ? error62(`${label} cancelled.`) : outcome;
   } catch {
     return error62("Antigravity process cleanup failed.");
   }
 }
 
+// src/review.ts
+function delegate(input2, signal) {
+  return execute("delegate", input2, signal);
+}
+async function review(input2, signal) {
+  const result = await execute("review", input2, signal);
+  switch (result.status) {
+    case "ok":
+      return { status: "ok", reviewer: result.agent, review: result.output };
+    case "quota_exhausted":
+      return { status: "quota_exhausted", reviewer: result.agent, detail: result.detail };
+    case "error":
+      return result;
+  }
+}
+
 // src/server.ts
 var server = new McpServer({ name: plugin_default.name, version: plugin_default.version });
-server.registerTool("review", {
-  description: "Send an independent review brief to Antigravity in the specified absolute Git worktree.",
-  inputSchema: external_exports.strictObject({ prompt: external_exports.string(), cwd: external_exports.string() })
-}, async (input2, { signal }) => {
-  const result = await review(input2, signal);
+var inputSchema = external_exports.strictObject({ prompt: external_exports.string(), cwd: external_exports.string() });
+function response(result) {
   return {
     structuredContent: result,
     content: [{ type: "text", text: JSON.stringify(result) }],
     isError: result.status === "error"
   };
-});
+}
+server.registerTool("review", {
+  description: "Send an independent review brief to Antigravity in the specified absolute Git worktree.",
+  inputSchema
+}, async (input2, { signal }) => response(await review(input2, signal)));
+server.registerTool("delegate", {
+  description: "Run a task with Antigravity in an absolute Git worktree root only on explicit user request or via a delegation skill the user explicitly invoked. Can run commands and edit files without prompting. Use review for independent reviews.",
+  inputSchema
+}, async (input2, { signal }) => response(await delegate(input2, signal)));
 var shutdown = () => {
   void server.close();
 };

@@ -41,22 +41,23 @@ async function setup(t: TestContext) {
   return { client, worktree };
 }
 
-test("advertises only review and rejects invalid requests before launch", async t => {
+test("advertises review and delegate and rejects invalid requests before launch", async t => {
   const { client, worktree } = await setup(t);
-  assert.deepEqual(client.getServerVersion(), { name: "crossreview", version: "0.2.2" });
+  assert.deepEqual(client.getServerVersion(), { name: "crossreview", version: "0.3.0" });
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map(tool => tool.name), ["review"]);
-  const schema = tools[0].inputSchema;
-  assert.deepEqual(schema.required?.sort(), ["cwd", "prompt"]);
-  assert.deepEqual(Object.keys(schema.properties!).sort(), ["cwd", "prompt"]);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ["delegate", "review"]);
   const cwd = worktree("main checkout");
   writeFileSync(join(cwd, "mode"), "ok");
-  for (const args of [{ cwd }, { prompt }, { cwd, prompt: 1 }, { cwd, prompt: " " },
-    { cwd: ".", prompt }, { cwd, prompt, model: "SECRET" }]) {
-    const result = await client.callTool({ name: "review", arguments: args });
-    assert.equal(result.isError, true);
-    assert.doesNotMatch(JSON.stringify(result), /SECRET|PROMPT_SENTINEL/);
-    assert.equal(existsSync(join(cwd, "events")), false);
+  for (const { name, inputSchema: schema } of tools) {
+    assert.deepEqual(schema.required?.sort(), ["cwd", "prompt"]);
+    assert.deepEqual(Object.keys(schema.properties!).sort(), ["cwd", "prompt"]);
+    for (const args of [{ cwd }, { prompt }, { cwd, prompt: 1 }, { cwd, prompt: " " },
+      { cwd: ".", prompt }, { cwd, prompt, model: "SECRET" }]) {
+      const result = await client.callTool({ name, arguments: args });
+      assert.equal(result.isError, true);
+      assert.doesNotMatch(JSON.stringify(result), /SECRET|PROMPT_SENTINEL/);
+      assert.equal(existsSync(join(cwd, "events")), false);
+    }
   }
 });
 
@@ -79,6 +80,28 @@ test("returns identical structured and text verdicts, quota and sanitized failur
   }
 });
 
+test("delegate returns task output, isolated quota and sanitized failures without retries", async t => {
+  const { client, worktree } = await setup(t);
+  const cwd = worktree("task checkout");
+  const cases = {
+    ok: { status: "ok", agent: "antigravity", output: "Needs fixes" },
+    quota: { status: "quota_exhausted", agent: "antigravity",
+      detail: "⚠ RESOURCE_EXHAUSTED (code 429): Individual quota reached." },
+    auth: { status: "error", detail: "Antigravity authentication required." },
+    "invalid-args": { status: "error", detail: "Antigravity returned an incomplete task or invalid completion marker." }
+  };
+  for (const [mode, expected] of Object.entries(cases)) {
+    writeFileSync(join(cwd, "mode"), mode);
+    const result = await client.callTool({ name: "delegate", arguments: { cwd, prompt } });
+    assert.deepEqual(result.structuredContent, expected);
+    assert.deepEqual(result.content, [{ type: "text", text: JSON.stringify(expected) }]);
+    assert.equal(Boolean(result.isError), expected.status === "error");
+    assert.doesNotMatch(JSON.stringify(result), /SECRET|PROMPT_SENTINEL|partial|reviewer/);
+  }
+  const starts = readFileSync(join(cwd, "events"), "utf8").trim().split("\n").filter(line => JSON.parse(line).pid);
+  assert.equal(starts.length, 4);
+});
+
 async function until(condition: () => boolean) {
   for (let i = 0; i < 250; i++) {
     if (condition()) return;
@@ -95,7 +118,7 @@ test("cancellation reaps one child and stdin closure reaps all remaining childre
   for (let i = 0; i < 3; i++) {
     const cwd = worktree("checkout " + i);
     writeFileSync(join(cwd, "mode"), "hang-init");
-    const call = client.callTool({ name: "review", arguments: { cwd, prompt } },
+    const call = client.callTool({ name: i === 1 ? "review" : "delegate", arguments: { cwd, prompt } },
       undefined, { signal: i === 0 ? controller.signal : undefined });
     calls.push(assert.rejects(call));
     const events = join(cwd, "events");
